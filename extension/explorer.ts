@@ -61,6 +61,14 @@ const controller = new ExplorerController({
   }, "artifact_context_result"),
 }, render);
 
+// The viewport clips the button against both the results pane and the page.
+// Keep the manual button reachable when tabbing through the rows.
+const moreObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
+  if (closed || more.hidden || !entries.at(-1)?.isIntersecting) return;
+  if (document.activeElement?.matches("#explorer-more, .explorer-row:focus-visible")) return;
+  void controller.more();
+}) : null;
+
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -354,6 +362,13 @@ function render(state: ExplorerState): void {
   }
   more.hidden = hideMore;
   more.setAttribute("aria-disabled", String(state.moreLoading));
+  if (hideMore || state.moreLoading) {
+    moreObserver?.disconnect();
+    moreObserver?.takeRecords();
+  } else {
+    // Check the moved button after an append, even when all rows still fit.
+    moreObserver?.observe(more);
+  }
   renderDetail(state);
   renderMap(state);
 }
@@ -428,6 +443,7 @@ search.addEventListener("input", () => {
 });
 for (const select of [source, category, artifactType, documentType, reading]) select.addEventListener("change", () => { void loadFilters(); });
 more.addEventListener("click", () => {
+  if (more.hidden || controller.state.moreLoading) return;
   const oldCount = controller.state.items.length;
   const focused = document.activeElement === more;
   void controller.more().then(() => {
@@ -438,6 +454,7 @@ listView.addEventListener("click", () => { view = "list"; render(controller.stat
 mapView.addEventListener("click", () => { view = "map"; render(controller.state); });
 jumpPreview.addEventListener("click", () => { detail.querySelector("h2")?.focus(); });
 window.addEventListener("pagehide", () => {
+  moreObserver?.disconnect();
   closed = true; openingGeneration += 1; controller.dispose(); host.disconnect();
   if (searchTimer !== null) clearTimeout(searchTimer);
 });

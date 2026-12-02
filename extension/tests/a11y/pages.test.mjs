@@ -132,6 +132,67 @@ test("Explorer browses a paused library without an agent and pages canonical art
   assert.deepEqual(results.incomplete.filter(({ id }) => id === "aria-prohibited-attr"), [], "the view controls need a permitted named group role");
 });
 
+test("Explorer lazy-loads each page at the end of the list and keeps the selection and scroll position", async (t) => {
+  const page = await browserFixture(t, "explorer", "configured", {
+    viewport: { width: 1200, height: 720 },
+    explorerItems: Array.from({ length: 17 }, (_, n) => explorerArtifact(n + 1)),
+  });
+  if (!page) return;
+  const list = page.getByRole("list", { name: "Captured artifacts" });
+  const chosen = list.getByRole("button", { name: /Release evidence 2 / });
+  await chosen.click();
+  await page.locator("#explorer-detail h2").filter({ hasText: "Release evidence 2" }).waitFor();
+  const offsets = () => page.evaluate(() => fixture.requests
+    .filter(({ type }) => type === "explore_artifacts").map(({ page }) => page.offset));
+  assert.equal(await list.getByRole("listitem").count(), 8);
+  assert.deepEqual(await offsets(), [0]);
+
+  const more = page.getByRole("button", { name: "Load more artifacts" });
+  const scrollBeforeAppend = await more.evaluate((button) => {
+    button.scrollIntoView({ block: "nearest" });
+    return button.parentElement.scrollTop;
+  });
+  await page.locator("#explorer-status").filter({ hasText: "Showing 16 of 17" }).waitFor();
+  assert.deepEqual(await offsets(), [0, 8]);
+  assert.equal(await more.evaluate((button) => button.parentElement.scrollTop), scrollBeforeAppend);
+  assert.equal(await chosen.evaluate((button) => button === document.activeElement), true);
+  assert.equal(await chosen.getAttribute("aria-pressed"), "true");
+
+  await more.evaluate((button) => button.scrollIntoView({ block: "nearest" }));
+  await page.locator("#explorer-status").filter({ hasText: "Showing 17 of 17" }).waitFor();
+  assert.deepEqual(await offsets(), [0, 8, 16]);
+  assert.equal(await list.getByRole("listitem").count(), 17);
+  assert.equal(await more.isVisible(), false);
+  assert.equal(await page.locator("#explorer-detail h2").textContent(), "Release evidence 2");
+  assert.equal(await chosen.evaluate((button) => button === document.activeElement), true);
+});
+
+test("Explorer keeps filtered rows after a lazy-load conflict at narrow widths and resumes after refresh", async (t) => {
+  const page = await browserFixture(t, "explorer", "configured", {
+    viewport: { width: 640, height: 720 },
+    explorerItems: Array.from({ length: 17 }, (_, n) => explorerArtifact(n + 1)),
+  });
+  if (!page) return;
+  const status = page.locator("#explorer-status");
+  const more = page.getByRole("button", { name: "Load more artifacts" });
+  await page.getByRole("searchbox", { name: "Search captured artifacts" }).fill("evidence 1");
+  await status.filter({ hasText: "Showing 8 of 9" }).waitFor();
+  await page.evaluate(() => { fixture.explorerPageConflict = true; });
+  await more.evaluate((button) => button.scrollIntoView({ block: "nearest" }));
+  await status.filter({ hasText: "The captured library changed. Refresh Explorer to continue." }).waitFor();
+  assert.equal(await page.locator(".explorer-row").count(), 8);
+  assert.equal(await more.isVisible(), false);
+  assert.equal(await page.evaluate(() => fixture.requests.filter(({ type, page }) =>
+    type === "explore_artifacts" && page.offset !== 0).length), 1);
+
+  await page.evaluate(() => { fixture.explorerPageConflict = false; });
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await status.filter({ hasText: "Showing 8 of 9" }).waitFor();
+  await more.evaluate((button) => button.scrollIntoView({ block: "nearest" }));
+  await status.filter({ hasText: "Showing 9 of 9" }).waitFor();
+  assert.equal(await page.locator(".explorer-row").last().getAttribute("data-artifact-id"), "document:17");
+});
+
 test("The summary reader fills a narrow sidebar in both themes", async (t) => {
   for (const colorScheme of ["light", "dark"]) {
     const page = await browserFixture(t, "panel", "configured", {
