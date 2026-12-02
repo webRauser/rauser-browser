@@ -50,7 +50,7 @@ let renderedDetail = "";
 let previewedArtifactId: string | null = null;
 let renderedMap = "";
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
-let scrollingWithPointer = false;
+let scrollingWithRowFocus = false;
 const rows = new Map<string, HTMLButtonElement>();
 const facetKeys = new WeakMap<HTMLSelectElement, string>();
 
@@ -70,7 +70,7 @@ function rowHasKeyboardFocus(): boolean {
 // Keep the manual button reachable when tabbing through the rows.
 const moreObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
   if (closed || more.hidden || !entries.at(-1)?.isIntersecting || document.activeElement === more) return;
-  if (!scrollingWithPointer && rowHasKeyboardFocus()) return;
+  if (!scrollingWithRowFocus && rowHasKeyboardFocus()) return;
   void controller.more();
 }) : null;
 
@@ -83,9 +83,9 @@ function watchMore(recheck = false): void {
   if (watch) moreObserver?.observe(more);
 }
 
-function resumePagingWithPointer(): void {
-  if (scrollingWithPointer || !rowHasKeyboardFocus()) return;
-  scrollingWithPointer = true;
+function resumePaging(): void {
+  if (scrollingWithRowFocus || !rowHasKeyboardFocus()) return;
+  scrollingWithRowFocus = true;
   watchMore(true);
 }
 
@@ -457,12 +457,15 @@ more.addEventListener("click", () => {
   if (!more.hidden) void controller.more();
 });
 for (const control of [list, more]) control.addEventListener("focusout", () => {
-  scrollingWithPointer = false;
+  scrollingWithRowFocus = false;
   // The button may still be in view when the keyboard focus guard clears.
   watchMore(true);
 });
-window.addEventListener("wheel", resumePagingWithPointer, { passive: true });
-layout.addEventListener("pointerdown", resumePagingWithPointer);
+window.addEventListener("wheel", resumePaging, { passive: true });
+layout.addEventListener("pointerdown", resumePaging);
+list.addEventListener("keydown", (event) => {
+  if (["ArrowDown", "PageDown", "End"].includes(event.key)) resumePaging();
+});
 listView.addEventListener("click", () => { view = "list"; render(controller.state); });
 mapView.addEventListener("click", () => { view = "map"; render(controller.state); });
 jumpPreview.addEventListener("click", () => { detail.querySelector("h2")?.focus(); });

@@ -203,6 +203,16 @@ test("Explorer resumes wheel paging after Tab and gives a focused pager's new ro
   await focused(page, '.explorer-row[data-artifact-id="document:10"]');
 });
 
+test("Explorer lazy-loads when End scrolls from a keyboard-focused row", async (t) => {
+  const page = await browserFixture(t, "explorer", "configured", { viewport: { width: 1200, height: 720 } });
+  if (!page) return;
+  const row = '.explorer-row[data-artifact-id="document:2"]';
+  await activate(page, row, null);
+  await page.keyboard.press("End");
+  await page.locator("#explorer-status").filter({ hasText: "Showing 9 of 9" }).waitFor();
+  await focused(page, row);
+});
+
 test("Explorer keeps filtered rows after a lazy-load conflict at narrow widths and resumes after refresh", async (t) => {
   const page = await browserFixture(t, "explorer", "configured", {
     viewport: { width: 640, height: 720 },
