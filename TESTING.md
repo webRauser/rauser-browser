@@ -27,10 +27,15 @@ write checks.
 
 Extension controller/model and real-browser checks cover late query/context
 replies, matching selection after filters, empty library and no matches,
-pagination, explicit navigation beyond filters, text-only hostile titles,
-reading coverage and source/summary actions. Accessibility runs the Explorer
-in setup, configured, disconnected and configuration-error states in both
-themes, plus keyboard access to the launch, rows, filters and connections.
+manual and scroll-triggered pagination, explicit navigation beyond filters,
+text-only hostile titles, reading coverage and source/summary actions.
+Automatic paging checks cover deferred requests, selection and scroll position,
+exhaustion, and recovery of a filtered search after a snapshot conflict.
+Check that wheel scrolling and End resume automatic paging from keyboard focus.
+A focused paging button must hand off focus when an automatic request finishes.
+Accessibility runs the Explorer in setup, configured, disconnected and
+configuration-error states in both themes, plus keyboard access to the launch,
+rows, filters and connections.
 The focused map uses the same evidence and selection action as the ordinary
 connection list; the list stays available as the semantic navigation surface.
 
