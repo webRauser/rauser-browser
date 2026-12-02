@@ -1141,6 +1141,7 @@ Library facet counts describe the captured library, while the matching count des
 Results have stable latest-activity ordering and load in bounded pages.
 When the end of the list comes into view, Explorer requests the next page and appends it without changing the selected artifact or jumping ahead.
 **Load more artifacts** remains available for keyboard navigation.
+If it holds focus when a page arrives, focus moves to the first new result.
 Changed evidence or configuration invalidates a continuation and asks the user to reload.
 An unsummarized artifact is distinct from a legacy summary with unknown reading coverage.
 

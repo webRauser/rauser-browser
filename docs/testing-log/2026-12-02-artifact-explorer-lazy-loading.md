@@ -4,4 +4,5 @@ The 28 focused Explorer model, protocol and launch checks passed, along with 21 
 With 17 synthetic artifacts, the browser requested offsets 0, 8 and 16 as the list end came into view and kept the selected row, focus and scroll position.
 At a narrower viewport, the browser kept the eight filtered results after a stale snapshot and appended the remainder after a refresh.
 The manual paging case still reached the button by keyboard and moved focus to the first appended row.
+Four focused browser cases passed after review, including switching from Tab to wheel scrolling and moving from a focused pager through the newly appended rows.
 These checks used a scripted native transport and a disposable browser context.

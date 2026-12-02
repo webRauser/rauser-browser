@@ -50,6 +50,7 @@ let renderedDetail = "";
 let previewedArtifactId: string | null = null;
 let renderedMap = "";
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
+let scrollingWithPointer = false;
 const rows = new Map<string, HTMLButtonElement>();
 const facetKeys = new WeakMap<HTMLSelectElement, string>();
 
@@ -61,13 +62,32 @@ const controller = new ExplorerController({
   }, "artifact_context_result"),
 }, render);
 
+function rowHasKeyboardFocus(): boolean {
+  return document.activeElement?.matches(".explorer-row:focus-visible") === true;
+}
+
 // The viewport clips the button against both the results pane and the page.
 // Keep the manual button reachable when tabbing through the rows.
 const moreObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
-  if (closed || more.hidden || !entries.at(-1)?.isIntersecting) return;
-  if (document.activeElement?.matches("#explorer-more, .explorer-row:focus-visible")) return;
+  if (closed || more.hidden || !entries.at(-1)?.isIntersecting || document.activeElement === more) return;
+  if (!scrollingWithPointer && rowHasKeyboardFocus()) return;
   void controller.more();
 }) : null;
+
+function watchMore(recheck = false): void {
+  const watch = !closed && !more.hidden && !controller.state.moreLoading;
+  if (!watch || recheck) {
+    moreObserver?.disconnect();
+    moreObserver?.takeRecords();
+  }
+  if (watch) moreObserver?.observe(more);
+}
+
+function resumePagingWithPointer(): void {
+  if (scrollingWithPointer || !rowHasKeyboardFocus()) return;
+  scrollingWithPointer = true;
+  watchMore(true);
+}
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -354,21 +374,12 @@ function render(state: ExplorerState): void {
   mapView.setAttribute("aria-pressed", String(mapShown));
   listView.setAttribute("aria-pressed", String(!mapShown));
   const hideMore = mapShown || state.page?.next_offset == null;
-  // Hiding a focused native button moves Chrome's focus to the body. Move it
-  // before hiding, and only if the user has not focused something else.
-  if (hideMore && pagerHadFocus) {
-    if (firstAppended && !mapShown) firstAppended.focus();
-    else if (state.error) refresh.focus();
-  }
+  // A focused pager comes after the appended rows in tab order.
+  if (pagerHadFocus && firstAppended && !mapShown) firstAppended.focus();
+  else if (hideMore && pagerHadFocus && state.error) refresh.focus();
   more.hidden = hideMore;
   more.setAttribute("aria-disabled", String(state.moreLoading));
-  if (hideMore || state.moreLoading) {
-    moreObserver?.disconnect();
-    moreObserver?.takeRecords();
-  } else {
-    // Check the moved button after an append, even when all rows still fit.
-    moreObserver?.observe(more);
-  }
+  watchMore();
   renderDetail(state);
   renderMap(state);
 }
@@ -443,19 +454,21 @@ search.addEventListener("input", () => {
 });
 for (const select of [source, category, artifactType, documentType, reading]) select.addEventListener("change", () => { void loadFilters(); });
 more.addEventListener("click", () => {
-  if (more.hidden || controller.state.moreLoading) return;
-  const oldCount = controller.state.items.length;
-  const focused = document.activeElement === more;
-  void controller.more().then(() => {
-    if (focused && document.activeElement === more) rows.get(controller.state.items[oldCount]?.artifact_id ?? "")?.focus();
-  });
+  if (!more.hidden) void controller.more();
 });
+for (const control of [list, more]) control.addEventListener("focusout", () => {
+  scrollingWithPointer = false;
+  // The button may still be in view when the keyboard focus guard clears.
+  watchMore(true);
+});
+window.addEventListener("wheel", resumePagingWithPointer, { passive: true });
+layout.addEventListener("pointerdown", resumePagingWithPointer);
 listView.addEventListener("click", () => { view = "list"; render(controller.state); });
 mapView.addEventListener("click", () => { view = "map"; render(controller.state); });
 jumpPreview.addEventListener("click", () => { detail.querySelector("h2")?.focus(); });
 window.addEventListener("pagehide", () => {
-  moreObserver?.disconnect();
   closed = true; openingGeneration += 1; controller.dispose(); host.disconnect();
+  watchMore();
   if (searchTimer !== null) clearTimeout(searchTimer);
 });
 

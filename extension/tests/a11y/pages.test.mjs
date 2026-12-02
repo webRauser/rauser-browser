@@ -167,6 +167,42 @@ test("Explorer lazy-loads each page at the end of the list and keeps the selecti
   assert.equal(await chosen.evaluate((button) => button === document.activeElement), true);
 });
 
+test("Explorer resumes wheel paging after Tab and gives a focused pager's new rows the next keyboard stops", async (t) => {
+  const page = await browserFixture(t, "explorer", "configured", {
+    viewport: { width: 1200, height: 720 },
+    explorerItems: Array.from({ length: 17 }, (_, n) => explorerArtifact(n + 1)),
+  });
+  if (!page) return;
+  await page.evaluate(() => {
+    const port = fixture.ports.at(-1);
+    const post = port.postMessage;
+    port.postMessage = (request) => {
+      if (request.type === "explore_artifacts" && request.page.offset === 8) {
+        fixture.releaseExplorerPage = () => post(request);
+      } else post(request);
+    };
+  });
+  const more = page.getByRole("button", { name: "Load more artifacts" });
+  await activate(page, '.explorer-row[data-artifact-id="document:2"]', null);
+  // Leave keyboard focus on a row, with the paging button already in view.
+  await more.evaluate(async (button) => {
+    button.scrollIntoView({ block: "nearest" });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await page.evaluate(() => fixture.releaseExplorerPage), undefined);
+  const pane = await page.locator(".explorer-results-body").boundingBox();
+  await page.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2);
+  await page.mouse.wheel(0, 200);
+  await page.waitForFunction(() => typeof fixture.releaseExplorerPage === "function");
+
+  await more.focus();
+  await page.evaluate(() => fixture.releaseExplorerPage());
+  await page.locator("#explorer-status").filter({ hasText: "Showing 16 of 17" }).waitFor();
+  await focused(page, '.explorer-row[data-artifact-id="document:9"]');
+  await page.keyboard.press("Tab");
+  await focused(page, '.explorer-row[data-artifact-id="document:10"]');
+});
+
 test("Explorer keeps filtered rows after a lazy-load conflict at narrow widths and resumes after refresh", async (t) => {
   const page = await browserFixture(t, "explorer", "configured", {
     viewport: { width: 640, height: 720 },
