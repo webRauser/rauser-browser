@@ -471,6 +471,7 @@ function openPreview(artifact, opener, mode = "results") {
   get("back-results").textContent = mode === "results" ? "Back to Results" : mode === "selection" ? "Back to Side Panel" : "Back to Reading List";
   renderPreview(artifact);
   preview.showModal();
+  previewScroll.scrollTop = 0;
   previewTitle.focus({ preventScroll: true });
 }
 
