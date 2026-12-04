@@ -219,7 +219,7 @@
     .event-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .15rem .65rem; }
     .event-heading time { color: var(--muted); font-size: .75rem; }
     .activity p { margin-top: .24rem; }
-    .back { display: none; margin: 0 0 .75rem; padding: 0; border: 0; background: transparent; color: var(--accent); text-decoration: underline; }
+    .back { margin: 0 0 .75rem; padding: 0; border: 0; background: transparent; color: var(--accent); text-decoration: underline; }
 
     @media (max-width: 62rem) {
       .frame { width: min(100% - 2rem, 86rem); }
@@ -230,7 +230,6 @@
     @media (max-width: 51rem) {
       .review { grid-template-columns: minmax(0, 1fr); }
       .search { flex-basis: auto; }
-      .back { display: inline-block; }
     }
     @media (max-width: 33rem) {
       .frame { width: calc(100% - 1.25rem); }
@@ -352,7 +351,7 @@
         </div>
         <p class="empty" id="detail-empty" hidden>No selection.</p>
         <div class="entry-content" id="entry-content" hidden>
-          <button type="button" class="back" id="back-to-selection">← Back to suggestions</button>
+          <button type="button" class="back" id="back-to-selection" hidden>← Back to suggestions</button>
           <div class="entry-meta"><span class="badge" id="entry-status"></span><time id="entry-date"></time><span id="entry-votes"></span></div>
           <h3 class="entry-title" id="entry-title" tabindex="-1"></h3>
           <div class="proposal" id="entry-proposal"></div>
@@ -475,12 +474,12 @@
       if (new Set(parsed.map((entry) => entry.name)).size !== parsed.length) {
         throw new Error("The selection contains duplicate entry filenames.");
       }
+      const selectedName = selected?.name;
       entries = parsed;
-      selected = null;
-      page = 0;
+      selected = entries.find((entry) => entry.name === selectedName);
       updateMetrics();
       updateStatusFilter();
-      renderQueue();
+      renderQueue({ restoreSelection: true });
       byId("overview").hidden = false;
       byId("review").hidden = false;
       byId("folder-button-label").textContent = "Reload feed folder";
@@ -543,7 +542,12 @@
       button.append(element("span", "row-title", entry.title), timeElement(rowDate, "row-date"));
       button.addEventListener("click", () => {
         selectEntry(entry);
-        if (mobile.matches) byId("entry-title").focus();
+        const heading = byId("entry-title");
+        const { top, bottom } = heading.getBoundingClientRect();
+        if (mobile.matches || top < 0 || bottom > window.innerHeight) {
+          byId("back-to-selection").hidden = false;
+          heading.focus();
+        }
       });
       titleCell.append(button);
 
@@ -559,13 +563,17 @@
       return row;
     }
 
-    function renderQueue() {
+    function renderQueue({ restoreSelection = false } = {}) {
       const words = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
       const filtered = entries.filter((entry) =>
         inGroup(entry) && (!statusFilter.value || entry.status === statusFilter.value)
         && words.every((word) => entry.searchText.includes(word))
       ).sort(compareEntries);
       const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+      if (restoreSelection) {
+        const index = filtered.indexOf(selected);
+        if (index >= 0) page = Math.floor(index / pageSize);
+      }
       page = Math.min(page, pageCount - 1);
       const first = page * pageSize;
       const visible = filtered.slice(first, first + pageSize);
@@ -595,6 +603,7 @@
       markdownUrl = undefined;
       if (!entry) return;
 
+      byId("back-to-selection").hidden = !mobile.matches;
       byId("entry-title").textContent = entry.title;
       setBadge(byId("entry-status"), entry);
       const entryDate = byId("entry-date");
