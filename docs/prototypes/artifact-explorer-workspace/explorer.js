@@ -263,7 +263,7 @@ function pendingSearch() {
   // Retain the previous list during debounce so pending input does not announce an empty library.
   get("count").textContent = "Searching…";
   get("key-disambiguation").hidden = true;
-  get("panel-preview").disabled = true;
+  renderPanelSelection();
   filterTimer = setTimeout(renderResults, 180);
 }
 
@@ -308,6 +308,10 @@ function renderPanelSelection() {
   const selection = record ?? lastViewed;
   const activity = record ? (sampleSourceScroll === null ? "Reading" : "Sample Source") : "Last Viewed";
   const position = record ? get("preview-position").textContent : "";
+  const pending = get("results-body").inert;
+  get("panel-preview").disabled = pending;
+  get("lean-preview").disabled = pending;
+  get("pins").inert = pending;
   get("panel-selection").hidden = selection === null;
   if (selection) {
     const index = results.indexOf(selection);
@@ -335,7 +339,6 @@ function renderPanelContext() {
   get("lean-companion").hidden = !leanCompanion || !tabOrigin;
   get("research-context").hidden = leanCompanion || !tabOrigin;
   renderPanelSelection();
-  get("panel-preview").disabled = false;
   get("source-action-text").textContent = tabOrigin ? "Return to Source Tab" : "Return to Explorer";
   const tabStatus = tabOrigin ? "Explorer Tab Active" : "Source Tab Active";
   if (get("panel-status").textContent !== tabStatus) get("panel-status").textContent = tabStatus;
@@ -520,13 +523,20 @@ function restoreAfterPreview() {
   if (previous.pinId) {
     const opener = get("pins").querySelector(`[data-pin="${previous.pinId}"]`);
     const tail = get("pins").children[Math.min(previous.pinIndex, pins.size - 1)];
-    target = opener ?? tail?.firstElementChild ?? get("companion-heading");
+    target = opener ?? tail?.firstElementChild ?? get("reading-list-heading");
+  } else if (previous.mode === "compare" && target.hidden) {
+    target = get("pins").querySelector("button") ?? get("reading-list-heading");
   }
   if (!target?.isConnected || target.closest("[hidden]")) target = get("results-heading");
+  const panelBody = get("panel-body");
   window.scrollTo({ top: previous.pageY });
-  get("panel-body").scrollTop = previous.panelY;
+  panelBody.scrollTop = previous.panelY;
   target.focus({ preventScroll: true });
-  if (previous.pinId && !pins.has(previous.pinId)) target.scrollIntoView({ block: "nearest" });
+  const targetBounds = target.getBoundingClientRect();
+  const visible = panelBody.contains(target) ? panelBody.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+  if (targetBounds.top < Math.max(0, visible.top) || targetBounds.bottom > Math.min(window.innerHeight, visible.bottom)) {
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 }
 
 const startPreview = setFromUrl();
