@@ -71,6 +71,8 @@ export function deliveredSince(previous: number | null, generation: number): boo
  * for whichever page is current when it finishes. An answer is shown only
  * while its page and the page/host/config context that asked for it are
  * still current. Call clear when that context changes.
+ * Return false from render when an incomplete result should be retried on
+ * the next refresh.
  */
 export class ArtifactRefresher<R> {
   private asked: ArtifactPage | null = null;
@@ -82,7 +84,7 @@ export class ArtifactRefresher<R> {
   constructor(
     private readonly fetch: (page: ArtifactPage) => Promise<R>,
     private readonly current: () => ArtifactPage | null,
-    private readonly render: (page: ArtifactPage, result: R) => void,
+    private readonly render: (page: ArtifactPage, result: R) => void | false,
     private readonly fail: (page: ArtifactPage, error: unknown) => void,
   ) {}
 
@@ -122,8 +124,8 @@ export class ArtifactRefresher<R> {
         const stillCurrent = () => generation === this.generation && samePage(page, this.current());
         try {
           const result = await this.fetch(page);
-          if (stillCurrent()) this.render(page, result);
-          else if (this.asked === page) this.asked = null;
+          if (stillCurrent() && this.render(page, result) !== false) continue;
+          if (this.asked === page) this.asked = null;
         } catch (error) {
           // Ask again next time rather than keep a page with no answer.
           if (this.asked === page) this.asked = null;

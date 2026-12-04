@@ -3862,6 +3862,7 @@
         "recognized": { "type": "boolean" },
         "artifact": { "oneOf": [{ "$ref": "#/$defs/ArtifactView" }, { "type": "null" }] },
         "summary": { "oneOf": [{ "$ref": "#/$defs/SummaryView" }, { "type": "null" }] },
+        "summary_unavailable": { "type": "boolean", "description": "True when the saved summary lookup could not establish whether a summary exists." },
         "outbound_links": { "$ref": "#/$defs/OutboundLinksView" },
         "linked_from": { "$ref": "#/$defs/LinkedFromView" }
       }
