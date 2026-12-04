@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#eae8e3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#27282a" media="(prefers-color-scheme: dark)">
+  <title>Artifact Explorer · Brauser</title>
+  <link rel="stylesheet" href="explorer.css">
+  <script defer src="samples.js"></script>
+  <script defer src="explorer.js"></script>
+</head>
+<body>
+  <a class="skip" href="#results-heading">Skip to Results</a>
+  <div class="workspace">
+    <main class="explorer" id="explorer">
+      <header class="appbar">
+        <div class="identity">
+          <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <div>
+            <p class="app-name">Brauser</p>
+            <h1>Artifact Explorer</h1>
+          </div>
+        </div>
+        <div class="app-actions">
+          <span class="sample-label"><span aria-hidden="true"></span>Synthetic Library</span>
+          <button class="control" type="button" id="toggle-panel" aria-controls="companion" aria-expanded="false">Side Panel</button>
+        </div>
+      </header>
+
+      <section class="workbench" aria-label="Find captured artifacts">
+        <div class="scope">
+          <div class="scope-field project-field">
+            <label for="project">Project</label>
+            <select id="project" name="project" autocomplete="off"></select>
+          </div>
+          <div class="scope-field feature-field">
+            <label for="feature">Feature</label>
+            <select id="feature" name="feature" autocomplete="off"></select>
+          </div>
+        </div>
+        <div class="search-field" role="search">
+          <label class="visually-hidden" for="query">Search this scope</label>
+          <span class="search-icon" aria-hidden="true"></span>
+          <input type="search" id="query" name="query" autocomplete="off" spellcheck="false" maxlength="160" placeholder="Search this scope…">
+        </div>
+      </section>
+
+      <section class="results surface" aria-labelledby="results-heading">
+        <header class="results-bar">
+          <div class="results-label">
+            <h2 tabindex="-1" id="results-heading">Artifacts</h2>
+            <span class="result-count" id="count" role="status" aria-live="polite" aria-atomic="true"></span>
+          </div>
+          <div class="results-actions">
+            <label class="sort-field">
+              <span class="visually-hidden">Sort artifacts</span>
+              <select id="sort" name="sort" autocomplete="off">
+                <option value="best" id="best-sort" hidden>Best Match</option>
+                <option value="recent">Last Recorded</option>
+                <option value="title">Title A–Z</option>
+              </select>
+            </label>
+            <button class="control filter-toggle" type="button" popovertarget="filters" id="filter-button">Filters<span id="filter-count" hidden></span></button>
+            <div class="filters surface" id="filters" popover="auto" aria-labelledby="filter-heading">
+              <div class="filter-title">
+                <h3 id="filter-heading">Filters</h3>
+                <button class="control icon-button" type="button" aria-label="Close filters" popovertarget="filters" popovertargetaction="hide"><span class="glyph close-glyph" aria-hidden="true"></span></button>
+              </div>
+              <div class="scope-field">
+                <label for="source">Source</label>
+                <select id="source" name="source" autocomplete="off"></select>
+              </div>
+              <div class="scope-field">
+                <label for="association">Project association</label>
+                <select id="association" name="association" autocomplete="off">
+                  <option value="">Confirmed and Inferred</option>
+                  <option value="confirmed">Confirmed Only</option>
+                  <option value="inferred">Inferred Only</option>
+                </select>
+              </div>
+              <button class="text-button" type="button" id="reset-filters">Reset Filters</button>
+            </div>
+          </div>
+        </header>
+        <p class="lookup-note" id="key-disambiguation" role="status" aria-live="polite" hidden></p>
+        <div class="columns" aria-hidden="true">
+          <span>Document</span><span>Source</span><span>Association</span><span>Recorded</span><span></span>
+        </div>
+        <div id="results-body" aria-busy="false">
+          <ul class="documents" id="documents" aria-label="Matching artifacts"></ul>
+          <div class="empty-state" id="empty" hidden>
+            <h3 id="empty-heading"></h3>
+            <p id="empty-detail"></p>
+            <button type="button" class="control" id="clear-query">Clear Search and Filters</button>
+          </div>
+        </div>
+        <footer class="results-foot">
+          <span>Captured sample only</span>
+          <span>Open any row for Quick Look</span>
+        </footer>
+      </section>
+    </main>
+
+    <aside class="companion" id="companion" aria-labelledby="companion-heading" hidden>
+      <header class="panel-header">
+        <div>
+          <p class="panel-context"><span class="panel-icon" aria-hidden="true"></span> Chrome · Simulation</p>
+          <h2 id="companion-heading" tabindex="-1">Side Panel</h2>
+        </div>
+        <button class="control icon-button" type="button" id="hide-panel" aria-label="Hide simulated side panel"><span class="glyph close-glyph" aria-hidden="true"></span></button>
+      </header>
+      <div class="panel-body" id="panel-body" role="region" aria-label="Companion activity" tabindex="0">
+        <section class="panel-section">
+          <h3 id="origin-heading">Opened From</h3>
+          <div class="panel-recess">
+            <span class="file-icon" aria-hidden="true"></span>
+            <div>
+              <p id="origin-title">Sync Retry Policy</p>
+              <p class="secondary">Confluence · Synthetic tab</p>
+            </div>
+          </div>
+          <button class="control wide" type="button" id="source-return"><span id="source-action-text">Return to Source Tab</span> <span aria-hidden="true">↗</span></button>
+        </section>
+        <section class="panel-section" id="sample-source-context" hidden>
+          <label for="sample-note">Draft Note</label>
+          <textarea id="sample-note" name="sample-note" rows="3" spellcheck="false" autocomplete="off" placeholder="Add a synthetic source note…"></textarea>
+          <p class="secondary">Task context · Synthetic source tab</p>
+        </section>
+        <section class="panel-section" id="research-context">
+          <h3>Research Scope</h3>
+          <p id="panel-scope"></p>
+          <p id="panel-sources" class="secondary"></p>
+          <div id="panel-selection" hidden>
+            <p class="secondary" id="panel-position"></p>
+            <p id="panel-selected-title"></p>
+            <button type="button" class="text-button" id="panel-preview">Show Quick Look</button>
+          </div>
+        </section>
+        <section class="panel-section" id="reading-tray">
+          <div class="panel-section-title">
+            <h3>Reading List</h3>
+            <span id="pin-count" class="panel-count"></span>
+          </div>
+          <p id="pin-empty" class="secondary" hidden>Pin an artifact in Quick Look to return to it here.</p>
+          <ul class="pins" id="pins"></ul>
+          <button class="control wide" type="button" id="compare-pins" hidden>Compare Pins</button>
+        </section>
+        <section class="panel-section" id="lean-companion" hidden>
+          <h3 id="lean-heading">Last Viewed</h3>
+          <p class="secondary" id="lean-title">Choose an artifact in Explorer.</p>
+          <p class="secondary" id="lean-position" hidden></p>
+          <button class="control wide" type="button" id="lean-preview" hidden>Show Quick Look</button>
+        </section>
+      </div>
+      <p class="panel-status" id="panel-status" role="status" aria-live="polite">Explorer Tab Active</p>
+    </aside>
+  </div>
+
+  <dialog class="quick-look surface" id="preview" aria-labelledby="preview-title">
+    <header class="preview-tools">
+      <div>
+        <p class="preview-label" id="preview-label">Quick Look</p>
+        <p class="preview-position reader-only" id="preview-position"></p>
+      </div>
+      <div class="preview-actions">
+        <div class="pager reader-only" role="group" aria-label="Browse results in Quick Look">
+          <button class="icon-button" type="button" id="previous" aria-label="Previous result"><span class="glyph arrow-glyph arrow-left" aria-hidden="true"></span></button>
+          <button class="icon-button" type="button" id="next" aria-label="Next result"><span class="glyph arrow-glyph" aria-hidden="true"></span></button>
+        </div>
+        <button class="control icon-button" type="button" id="close-preview" aria-label="Close Quick Look"><span class="glyph close-glyph" aria-hidden="true"></span></button>
+      </div>
+    </header>
+    <div class="preview-scroll" role="region" aria-label="Artifact details" tabindex="0">
+      <header class="preview-heading">
+        <p id="preview-source" class="secondary"></p>
+        <h2 id="preview-title" tabindex="-1"></h2>
+        <p class="coverage reader-only" id="preview-coverage"></p>
+        <p id="preview-saved" class="secondary reader-only" hidden></p>
+      </header>
+      <div class="preview-content reader-only" id="preview-content"></div>
+      <p class="preview-section" id="sample-source-description" hidden>Offline fixture for this artifact. Live access and current content are unverified.</p>
+    </div>
+    <footer class="preview-footer">
+      <p class="secondary pin-limit reader-only" id="pin-limit" hidden>Reading List Full. Remove a pin to add another.</p>
+      <button class="control reader-only" type="button" id="open-sample-source">Open Sample Source</button>
+      <button class="control reader-only" type="button" id="pin-toggle" aria-pressed="false"><span class="pin-check" aria-hidden="true"></span>Pin for Later</button>
+      <button class="text-button reader-only" type="button" id="back-preview" hidden>Previous Document</button>
+      <button class="text-button reader-only" type="button" id="back-results">Back to Results</button>
+      <button class="control" type="button" id="back-sample-source" hidden>Back to Quick Look</button>
+    </footer>
+    <p class="visually-hidden" id="preview-announcement" role="status" aria-live="polite" aria-atomic="true"></p>
+  </dialog>
+</body>
+</html>
