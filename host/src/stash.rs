@@ -1,19 +1,24 @@
-//! Create-only Stash entries and completion markers in the selected home.
+//! Create-only Stash entries, reading transitions and independent pins.
 use std::{
     cmp::Reverse,
     io::{self, Write},
 };
 
 use anyhow::{Context, Result, bail};
-use brauser_protocol::{ImportanceLevel, RecordKey, RecordKeyKind, StashItem, StashSummary};
+use brauser_protocol::{
+    ImportanceLevel, RecordKey, RecordKeyKind, StashItem, StashPin, StashSearchProgress,
+    StashSearchQuery, StashSummary, StashSummaryIssue,
+};
 use cap_std::fs::{Dir, OpenOptions};
 use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use crate::{
+    folder_identity::directory_identity,
     markdown::{inline, yaml_string},
     presentation::plain_line,
+    summary::recorded_read_scope,
     vault::{
         FoundSummary, TempFileCleanup, Vault, note_filename, read_inspected_occupant,
         sync_directory,
@@ -27,11 +32,18 @@ const MAX_ENTRY_BYTES: u64 = 256 * 1024;
 const SCAN_LIMIT: usize = 10_000;
 const PAGE_SIZE: usize = 20;
 
+mod pins;
+mod reading;
+use pins::Pins;
+
 #[derive(Debug)]
 pub(crate) enum Unavailable {
     Occupied,
+    PinHistory,
+    PinLockChanged,
+    PinOrderChanged,
+    SearchChanged,
     Changed,
-    SummaryOccupied,
     ScanLimit,
 }
 
@@ -39,8 +51,11 @@ impl std::fmt::Display for Unavailable {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Occupied => "An unrelated or edited file occupies this Stash entry's name. Move it aside and try again.",
+            Self::PinHistory => "Stash pin history is occupied, changed or damaged. Restore the original pin files in the selected home before retrying.",
+            Self::PinLockChanged => "The configuration lock changed. Refresh Stash before continuing.",
+            Self::SearchChanged => "Stash results changed. Restart the search to continue.",
+            Self::PinOrderChanged => "Stash pin order changed. Refresh Stash before loading more.",
             Self::Changed => "This Stash entry changed. Refresh Stash before continuing.",
-            Self::SummaryOccupied => "A file blocks this page's summary. Move it aside and try again.",
             Self::ScanLimit => "Stash exceeds the number of files Brauser can scan.",
         })
     }
@@ -166,34 +181,56 @@ pub(crate) fn valid_id(id: &str) -> bool {
 }
 
 fn read(dir: &Dir, name: &str) -> Result<Option<Vec<u8>>> {
+    read_bounded(dir, name, MAX_ENTRY_BYTES)
+}
+
+fn read_bounded(dir: &Dir, name: &str, max_bytes: u64) -> Result<Option<Vec<u8>>> {
     let inspected = match dir.symlink_metadata(name) {
         Ok(value) => value,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    if inspected.file_type().is_symlink()
-        || !inspected.is_file()
-        || inspected.len() > MAX_ENTRY_BYTES
-    {
+    if inspected.file_type().is_symlink() || !inspected.is_file() || inspected.len() > max_bytes {
         return Err(Unavailable::Occupied.into());
     }
     let bytes = read_inspected_occupant(dir, name.as_ref(), &inspected)?
-        .filter(|bytes| bytes.len() as u64 <= MAX_ENTRY_BYTES)
+        .filter(|bytes| bytes.len() as u64 <= max_bytes)
         .ok_or(Unavailable::Occupied)?;
     Ok(Some(bytes))
 }
 
 fn publish(dir: &Dir, name: &str, contents: &str) -> Result<()> {
+    publish_checked(dir, name, contents, || Ok(()))
+}
+
+fn publish_checked(
+    dir: &Dir,
+    name: &str,
+    contents: &str,
+    before_link: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    publish_checked_in(dir, dir, name, contents, before_link)
+}
+
+fn publish_checked_in(
+    staging: &Dir,
+    dir: &Dir,
+    name: &str,
+    contents: &str,
+    before_link: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     if contents.len() as u64 > MAX_ENTRY_BYTES {
         bail!("rendered Stash receipt exceeds its size limit");
     }
     let temporary = format!(".stash-{}.tmp", Uuid::new_v4());
-    let mut file = dir.open_with(&temporary, OpenOptions::new().write(true).create_new(true))?;
-    let _cleanup = TempFileCleanup::new(dir, &temporary);
+    let mut file =
+        staging.open_with(&temporary, OpenOptions::new().write(true).create_new(true))?;
+    let _cleanup = TempFileCleanup::new(staging, &temporary);
     file.write_all(contents.as_bytes())?;
     file.sync_all()?;
     drop(file);
-    match dir.hard_link(&temporary, dir, name) {
+    before_link()?;
+    match staging.hard_link(&temporary, dir, name) {
         Ok(()) => Ok(sync_directory(dir)?),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             Err(Unavailable::Changed.into())
@@ -215,15 +252,23 @@ fn is_done(dir: &Dir, id: &str, version: &str) -> Result<bool> {
     Ok(bytes == done_text(id, version).as_bytes())
 }
 
-fn summary(vault: &Vault, entry: &Entry) -> Result<Option<StashSummary>> {
+fn summary_issue(found: &Result<FoundSummary>) -> Option<StashSummaryIssue> {
+    match found {
+        Ok(FoundSummary::Unowned) => Some(StashSummaryIssue::Conflict),
+        Err(_) => Some(StashSummaryIssue::Unavailable),
+        _ => None,
+    }
+}
+
+fn summary(found: FoundSummary, key: &RecordKey) -> Option<StashSummary> {
     let FoundSummary::Owned {
         linked,
         summarized_at,
         bytes,
         ..
-    } = vault.find_stash_summary(&entry.key, &entry.url)?
+    } = found
     else {
-        return Ok(None);
+        return None;
     };
     let frontmatter = std::str::from_utf8(&bytes)
         .ok()
@@ -244,22 +289,35 @@ fn summary(vault: &Vault, entry: &Entry) -> Result<Option<StashSummary>> {
         (Some("low"), None) => Some(ImportanceLevel::Low),
         _ => None,
     };
-    Ok(Some(StashSummary {
+    // Treat repeated scope fields as ambiguous even if the first is recognized.
+    let read_scope = recorded_read_scope(&bytes, key)
+        .filter(|_| {
+            frontmatter
+                .lines()
+                .filter(|line| line.starts_with("read_scope:"))
+                .nth(1)
+                .is_none()
+        })
+        .map(Into::into);
+    Some(StashSummary {
         path: linked,
         overview: field("overview: ", 2400),
         document_type: field("document_type: ", 64),
         category: field("category: ", 64),
         importance,
         summarized_at: summarized_at.filter(|value| valid_timestamp(value)),
-    }))
+        read_scope,
+    })
 }
 
-pub(crate) fn save(
-    vault: &Vault,
-    key: RecordKey,
-    url: String,
-    title: &str,
-) -> Result<(bool, bool)> {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SavedPage {
+    pub(crate) already_saved: bool,
+    pub(crate) needs_summary: bool,
+    pub(crate) summary_issue: Option<StashSummaryIssue>,
+}
+
+pub(crate) fn save(vault: &Vault, key: RecordKey, url: String, title: &str) -> Result<SavedPage> {
     note_filename(&key, &url)?;
     let dir = vault
         .stash_dir(true)?
@@ -270,7 +328,16 @@ pub(crate) fn save(
         let entry = Entry::parse(&bytes, &id)
             .filter(|entry| entry.key == key)
             .ok_or(Unavailable::Occupied)?;
-        let done = is_done(&dir, &id, &digest(&bytes))?;
+        let version = digest(&bytes);
+        let journal = reading::directory(&dir, false)?;
+        let history = reading::entry(journal.as_ref(), &id, false)?;
+        let done = reading::current(
+            history.as_ref(),
+            &id,
+            &version,
+            is_done(&dir, &id, &version)?,
+        )?
+        .done;
         sync_directory(&dir)?;
         (entry, true, done)
     } else {
@@ -290,54 +357,342 @@ pub(crate) fn save(
         };
         (entry, false, false)
     };
-    let needs_summary = if done {
-        false
-    } else {
-        match vault.find_stash_summary(&entry.key, &entry.url)? {
-            FoundSummary::Owned { .. } => false,
-            FoundSummary::Absent => true,
-            FoundSummary::Unowned => return Err(Unavailable::SummaryOccupied.into()),
-        }
-    };
     if !already_saved {
         publish(&dir, &name, &entry.render())?;
     }
-    Ok((already_saved, needs_summary))
+    let (needs_summary, summary_issue) = if done {
+        (false, None)
+    } else {
+        // Summary lookup can fail independently of the now-durable entry.
+        let found = vault.find_stash_summary(&entry.key, &entry.url);
+        (
+            matches!(found, Ok(FoundSummary::Absent)),
+            summary_issue(&found),
+        )
+    };
+    Ok(SavedPage {
+        already_saved,
+        needs_summary,
+        summary_issue,
+    })
 }
 
 pub(crate) fn complete(vault: &Vault, id: &str, version: &str) -> Result<()> {
+    set_reading(vault, id, version, None, true, || Ok(())).map(|_| ())
+}
+
+pub(crate) fn set_reading(
+    vault: &Vault,
+    id: &str,
+    version: &str,
+    expected_reading: Option<&str>,
+    done: bool,
+    check_lock: impl Fn() -> Result<()>,
+) -> Result<(bool, String)> {
+    let dir = vault.stash_dir(false)?.ok_or(Unavailable::Changed)?;
+    let entry_name = format!("{id}.md");
+    let bytes = read(&dir, &entry_name)?.ok_or(Unavailable::Changed)?;
+    if Entry::parse(&bytes, id).is_none() || digest(&bytes) != version {
+        bail!(Unavailable::Changed);
+    }
+    let marker_name = format!("{id}.done.md");
+    let completion = done_text(id, version);
+    let legacy = match read(&dir, &marker_name)? {
+        Some(bytes) if bytes == completion.as_bytes() => true,
+        Some(_) => bail!(Unavailable::Occupied),
+        None => false,
+    };
+    let journal = reading::directory(&dir, false)?;
+    let history = reading::entry(journal.as_ref(), id, false)?;
+    let current = reading::current(history.as_ref(), id, version, legacy)?;
+    if let Some(expected) = expected_reading
+        && expected != current.version
+        && !(current.done == done
+            && (current.previous.as_deref() == Some(expected)
+                || (legacy
+                    && current.previous.is_none()
+                    && expected == reading::baseline(id, version, false).version)))
+    {
+        bail!(Unavailable::Changed);
+    }
+    let identity = directory_identity(&dir, None)?;
+    let check_entry = || -> Result<Dir> {
+        check_lock()?;
+        let still = vault.stash_dir(false)?.ok_or(Unavailable::Changed)?;
+        if directory_identity(&still, None)? != identity
+            || read(&still, &entry_name)?.as_deref() != Some(bytes.as_slice())
+        {
+            bail!(Unavailable::Changed);
+        }
+        Ok(still)
+    };
+    let attached_history = |still: &Dir| -> Result<Dir> {
+        let parent = reading::directory(still, false)?;
+        reading::entry(parent.as_ref(), id, false)?.ok_or_else(|| Unavailable::Changed.into())
+    };
+    if current.done == done {
+        let still = check_entry()?;
+        let committed_dir = if let Some(history) = &history
+            && current.previous.is_some()
+        {
+            let attached = attached_history(&still)?;
+            if directory_identity(&attached, None)? != directory_identity(history, None)? {
+                bail!(Unavailable::Changed);
+            }
+            attached
+        } else {
+            still
+        };
+        sync_directory(&committed_dir)?;
+        return Ok((done, current.version));
+    }
+
+    if !legacy {
+        // A first completion still writes the exact Done receipt used by
+        // existing Stash data. Later operations preserve it as history.
+        publish_checked(&dir, &marker_name, &completion, || {
+            check_entry().map(|_| ())
+        })?;
+        return Ok((true, reading::baseline(id, version, true).version));
+    }
+
+    let (journal, history) = match (journal, history) {
+        (Some(journal), Some(history)) => (journal, history),
+        _ => {
+            let journal = reading::directory(&check_entry()?, true)?.ok_or(Unavailable::Changed)?;
+            let history = reading::entry(Some(&journal), id, true)?.ok_or(Unavailable::Changed)?;
+            (journal, history)
+        }
+    };
+    let history_identity = directory_identity(&history, None)?;
+    let updated = reading::append(&journal, &history, id, version, current, || {
+        let still = check_entry()?;
+        if directory_identity(&attached_history(&still)?, None)? != history_identity
+            || read(&still, &marker_name)?.as_deref() != Some(completion.as_bytes())
+        {
+            bail!(Unavailable::Changed);
+        }
+        Ok(())
+    })?;
+    Ok((updated.done, updated.version))
+}
+
+pub(crate) fn set_pin(
+    vault: &Vault,
+    id: &str,
+    version: &str,
+    expected_pin_version: &str,
+    pinned: bool,
+    check_lock: impl Fn() -> Result<()>,
+) -> Result<StashPin> {
+    let pins = Pins::load(vault)?;
     let dir = vault.stash_dir(false)?.ok_or(Unavailable::Changed)?;
     let bytes = read(&dir, &format!("{id}.md"))?.ok_or(Unavailable::Changed)?;
     if Entry::parse(&bytes, id).is_none() || digest(&bytes) != version {
-        return Err(Unavailable::Changed.into());
+        bail!(Unavailable::Changed);
     }
-    let name = format!("{id}.done.md");
-    let completion = done_text(id, version);
-    match read(&dir, &name)? {
-        Some(bytes) if bytes == completion.as_bytes() => Ok(sync_directory(&dir)?),
-        Some(_) => Err(Unavailable::Occupied.into()),
-        None => publish(&dir, &name, &completion),
-    }
+    pins.set(vault, id, version, expected_pin_version, pinned, check_lock)
 }
 
 struct Listed {
     id: String,
     version: String,
     entry: Entry,
+    pinned: bool,
+    done: bool,
+    reading_version: Option<String>,
 }
 
+pub(crate) struct ListPage {
+    pub(crate) items: Vec<StashItem>,
+    pub(crate) next: Option<String>,
+    pub(crate) pin_order: Option<String>,
+    pub(crate) search_progress: Option<StashSearchProgress>,
+}
+
+#[cfg(test)]
 pub(crate) fn list(
     vault: &Vault,
     state: &str,
     query: &str,
     after: Option<&str>,
-) -> Result<(Vec<StashItem>, Option<String>)> {
-    let Some(dir) = vault.stash_dir(false)? else {
-        if after.is_some() {
-            return Err(Unavailable::Changed.into());
+    include_pin: bool,
+    expected_pin_order: Option<&str>,
+) -> Result<ListPage> {
+    list_using(
+        vault,
+        ListOptions {
+            state,
+            query,
+            after,
+            include_pin,
+            expected_pin_order,
+            search: None,
+            include_reading: false,
+        },
+    )
+}
+
+pub(crate) struct ListOptions<'a> {
+    pub(crate) state: &'a str,
+    pub(crate) query: &'a str,
+    pub(crate) after: Option<&'a str>,
+    pub(crate) include_pin: bool,
+    pub(crate) expected_pin_order: Option<&'a str>,
+    pub(crate) search: Option<&'a StashSearchQuery>,
+    pub(crate) include_reading: bool,
+}
+
+pub(crate) fn list_using(vault: &Vault, options: ListOptions<'_>) -> Result<ListPage> {
+    let ListOptions {
+        state,
+        query,
+        after,
+        include_pin,
+        expected_pin_order,
+        search,
+        include_reading,
+    } = options;
+    let query = query.trim().to_lowercase();
+    let pins = include_pin.then(|| Pins::load(vault)).transpose()?;
+    let pin_order = if let Some(pins) = &pins {
+        let home = directory_identity(vault.stash_pin_parent(), None)?;
+        // Pin mutations change the history head even if the final order
+        // equals an older one. Reuse the same identity-checked home handle.
+        let scope = serde_json::to_vec(&(
+            "brauser.stash.pin.order.v1",
+            home,
+            state,
+            &query,
+            pins.order_version(),
+        ))?;
+        let order = digest(&scope);
+        if after.is_some() && expected_pin_order != Some(order.as_str()) {
+            bail!(Unavailable::PinOrderChanged);
         }
-        return Ok((Vec::new(), None));
+        Some(order)
+    } else {
+        None
     };
+    let dir = vault.stash_dir(false)?;
+    let journal = dir
+        .as_ref()
+        .map(|dir| reading::directory(dir, false))
+        .transpose()?
+        .flatten();
+    let entries = match &dir {
+        Some(dir) => list_entries(dir, pins.as_ref())?,
+        None => Vec::new(),
+    };
+    if let Some(search) = search {
+        let mut searchable = Vec::with_capacity(entries.len());
+        if let Some(dir) = &dir {
+            for mut row in entries {
+                if let Some((done, version)) = listed_reading(
+                    dir,
+                    journal.as_ref(),
+                    &row.id,
+                    &row.version,
+                    include_reading,
+                )? {
+                    row.done = done;
+                    row.reading_version = version;
+                    searchable.push(row);
+                }
+            }
+        }
+        return search::list(
+            vault,
+            searchable,
+            pins.as_ref(),
+            pin_order,
+            search::Request {
+                state,
+                query: &query,
+                after,
+                filters: search,
+            },
+        );
+    }
+    let Some(dir) = dir else {
+        if after.is_some() {
+            bail!(Unavailable::Changed);
+        }
+        return Ok(ListPage {
+            items: Vec::new(),
+            next: None,
+            pin_order,
+            search_progress: None,
+        });
+    };
+    let start = match after {
+        Some(after) => {
+            entries
+                .iter()
+                .position(|item| item.id == after)
+                .ok_or(Unavailable::Changed)?
+                + 1
+        }
+        None => 0,
+    };
+    let mut items = Vec::new();
+    for Listed {
+        id, version, entry, ..
+    } in entries.into_iter().skip(start)
+    {
+        if !query.is_empty()
+            && !entry.title.to_lowercase().contains(&query)
+            && !entry.url.to_lowercase().contains(&query)
+        {
+            continue;
+        }
+        let Some((done, reading_version)) =
+            listed_reading(&dir, journal.as_ref(), &id, &version, include_reading)?
+        else {
+            continue;
+        };
+        if !matches_state(done, state) {
+            continue;
+        }
+        if items.len() == PAGE_SIZE {
+            let next = items.last().map(|item: &StashItem| item.id.clone());
+            return Ok(ListPage {
+                items,
+                next,
+                pin_order,
+                search_progress: None,
+            });
+        }
+        let found = vault.find_stash_summary(&entry.key, &entry.url);
+        let summary_issue = summary_issue(&found);
+        let summary = found.ok().and_then(|found| summary(found, &entry.key));
+        let pin = pins
+            .as_ref()
+            .map(|pins| pins.view(&id, &version))
+            .transpose()?;
+        items.push(StashItem {
+            id,
+            version,
+            title: entry.title,
+            url: entry.url,
+            saved_at: entry.saved_at,
+            done,
+            reading_version,
+            pin,
+            search_match: None,
+            summary,
+            summary_issue,
+        });
+    }
+    Ok(ListPage {
+        items,
+        next: None,
+        pin_order,
+        search_progress: None,
+    })
+}
+
+fn list_entries(dir: &Dir, pins: Option<&Pins>) -> Result<Vec<Listed>> {
     let mut entries = Vec::new();
     for (n, file) in dir.entries()?.enumerate() {
         if n >= SCAN_LIMIT {
@@ -353,72 +708,85 @@ pub(crate) fn list(
             continue;
         };
         // Occupied or edited paths are conflicts for writes, and never list entries.
-        let bytes = match read(&dir, name) {
+        let bytes = match read(dir, name) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
             Err(error) if error.is::<Unavailable>() => continue,
             Err(error) => return Err(error),
         };
         if let Some(entry) = Entry::parse(&bytes, id) {
+            let version = digest(&bytes);
+            let pinned = match pins {
+                Some(pins) => pins.pinned(id, &version)?,
+                None => false,
+            };
             entries.push(Listed {
                 id: id.into(),
-                version: digest(&bytes),
+                version,
                 entry,
+                pinned,
+                done: false,
+                reading_version: None,
             });
         }
     }
     entries.sort_by_cached_key(|item| {
         Reverse((
+            item.pinned,
             OffsetDateTime::parse(&item.entry.saved_at, &Rfc3339).ok(),
             item.id.clone(),
         ))
     });
-    let start = match after {
-        Some(after) => {
-            entries
-                .iter()
-                .position(|item| item.id == after)
-                .ok_or(Unavailable::Changed)?
-                + 1
+    Ok(entries)
+}
+
+fn listed_done(dir: &Dir, id: &str, version: &str) -> Result<bool> {
+    is_done(dir, id, version).or_else(|error| {
+        if error.is::<Unavailable>() {
+            Ok(false)
+        } else {
+            Err(error)
         }
-        None => 0,
-    };
-    let query = query.trim().to_lowercase();
-    let mut items = Vec::new();
-    for Listed { id, version, entry } in entries.into_iter().skip(start) {
-        if !query.is_empty()
-            && !entry.title.to_lowercase().contains(&query)
-            && !entry.url.to_lowercase().contains(&query)
-        {
-            continue;
-        }
-        let done = is_done(&dir, &id, &version).or_else(|error| {
-            if error.is::<Unavailable>() {
-                Ok(false)
-            } else {
-                Err(error)
-            }
-        })?;
-        if (done && state == "open") || (!done && state == "done") {
-            continue;
-        }
-        if items.len() == PAGE_SIZE {
-            let next = items.last().map(|item: &StashItem| item.id.clone());
-            return Ok((items, next));
-        }
-        let summary = summary(vault, &entry)?;
-        items.push(StashItem {
-            id,
-            version,
-            title: entry.title,
-            url: entry.url,
-            saved_at: entry.saved_at,
-            done,
-            summary,
-        });
+    })
+}
+
+fn listed_reading(
+    dir: &Dir,
+    journal: Option<&Dir>,
+    id: &str,
+    version: &str,
+    include_reading: bool,
+) -> Result<Option<(bool, Option<String>)>> {
+    let baseline = listed_done(dir, id, version)?;
+    if journal.is_none() && !include_reading {
+        return Ok(Some((baseline, None)));
     }
-    Ok((items, None))
+    let current = match reading::entry(journal, id, false)
+        .and_then(|history| reading::current(history.as_ref(), id, version, baseline))
+    {
+        Ok(current) => current,
+        // A conflicted or full history affects this item. Mutations still refuse it.
+        Err(error)
+            if matches!(
+                error.downcast_ref(),
+                Some(Unavailable::Occupied | Unavailable::ScanLimit)
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Some((
+        current.done,
+        include_reading.then_some(current.version),
+    )))
+}
+
+fn matches_state(done: bool, state: &str) -> bool {
+    (!done || state != "open") && (done || state != "done")
 }
 
 #[cfg(test)]
 mod tests;
+
+mod search;

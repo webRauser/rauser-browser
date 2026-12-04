@@ -1,0 +1,267 @@
+@import "./theme.css";
+
+:root {
+  --canvas: #222b31;
+  --surface: #29343c;
+  --text: #eaf0f5;
+  --muted: #bcc9d3;
+  --edge: #465560;
+  --control-edge: #8293a0;
+  --accent: #91dbe2;
+  --selected: #334950;
+  --danger: #ffa5ae;
+}
+
+:root[data-theme="light"] {
+  --canvas: #f1f4f6;
+  --surface: #fbfcfd;
+  --text: #22323e;
+  --muted: #4a5c69;
+  --edge: #d4dde4;
+  --control-edge: #81929f;
+  --accent: #066a76;
+  --selected: #e2f0f2;
+  --danger: #9b2636;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--text);
+  font: 1rem/1.45 system-ui, -apple-system, sans-serif;
+}
+
+main {
+  max-inline-size: 86rem;
+  margin-inline: auto;
+  padding: clamp(.75rem, 2.5vw, 2rem);
+}
+
+h1, h2, p { margin: 0; }
+h1 { font-size: 1.4rem; line-height: 1.2; }
+h2 { font-size: 1rem; line-height: 1.3; }
+input, button, select { font: inherit; }
+
+button, input, select, .stash-actions a {
+  min-block-size: 2.25rem;
+  padding: .375rem .625rem;
+  border: 1px solid var(--control-edge);
+  border-radius: .5rem;
+  background: var(--surface);
+  color: var(--text);
+}
+
+button { cursor: pointer; }
+button, .stash-actions a { border-radius: 999px; box-shadow: var(--brauser-raised-control-shadow); }
+button:hover:not(:disabled), .stash-actions a:hover { background: var(--selected); }
+button:active:not(:disabled) { background: var(--brauser-well); box-shadow: var(--brauser-recessed-control-shadow); }
+button:disabled { opacity: .65; box-shadow: none; }
+input, select { background: var(--brauser-well); box-shadow: var(--brauser-recessed-control-shadow); }
+input[type="search"] { border-radius: 999px; }
+button[aria-disabled="true"] { cursor: wait; }
+:is(button, input, select, summary, a, h2):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.stash-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .625rem 1rem;
+  padding: .875rem;
+  border: 1px solid var(--edge);
+  border-radius: .875rem;
+  background: var(--surface);
+  box-shadow: var(--brauser-raised-shadow);
+}
+
+.stash-tools, .stash-controls, .stash-filters, .stash-actions, .stash-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .5rem;
+}
+
+.stash-tools { margin-inline-start: auto; font-size: .875rem; }
+.stash-controls {
+  flex: 1 0 100%; font-size: .9rem; padding: .5rem;
+  border: 1px solid var(--edge); border-radius: .625rem;
+  background: var(--brauser-well); box-shadow: var(--brauser-recessed-shadow);
+}
+.stash-filters button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+.stash-filters button[aria-pressed="true"] { color: var(--accent); }
+.stash-filters button[aria-pressed="true"], .stash-row[aria-current="true"] {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+
+.stash-filters button[aria-pressed="true"] { font-weight: 700; box-shadow: var(--brauser-raised-control-shadow); }
+.stash-search { flex: 1 1 12rem; max-inline-size: 18rem; }
+.stash-search input { inline-size: 100%; min-inline-size: 0; }
+input::placeholder { color: var(--muted); opacity: 1; }
+
+#stash-content-filters { flex: 1 0 100%; min-inline-size: 0; font-size: .875rem; }
+#stash-content-filters summary { width: fit-content; cursor: pointer; color: var(--accent); }
+.stash-content-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .5rem;
+  max-inline-size: 42rem;
+  margin-block-start: .5rem;
+}
+.stash-content-controls label { display: grid; gap: .25rem; min-inline-size: 0; }
+.stash-content-controls :is(input, select) { min-inline-size: 0; inline-size: 100%; }
+#stash-clear-search-filters { margin-block-start: .5rem; }
+.stash-match { display: block; margin-block-start: .25rem; color: var(--muted); font-size: .82rem; }
+.stash-match-label { color: var(--text); font-weight: 650; }
+
+#stash-status {
+  min-block-size: 1.45em;
+  margin-block: .625rem;
+  color: var(--muted);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+#stash-status.problem {
+  padding: .5rem .625rem;
+  border: 1px solid var(--danger);
+  border-radius: .625rem;
+  background: var(--brauser-danger-well);
+  box-shadow: var(--brauser-recessed-control-shadow);
+  color: var(--danger);
+}
+
+.stash-feedback, #stash-reading-undo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .75rem;
+}
+
+#stash-reading-undo {
+  padding: .375rem .625rem;
+  border: 1px solid var(--brauser-success-border);
+  border-radius: .625rem;
+  background: var(--surface);
+  box-shadow: var(--brauser-raised-control-shadow);
+  color: var(--text);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+#stash-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: .875rem;
+  align-items: start;
+}
+
+#stash-layout > section {
+  min-inline-size: 0;
+  padding: .75rem;
+  border: 1px solid var(--edge);
+  border-radius: .75rem;
+  background: var(--surface);
+  box-shadow: var(--brauser-raised-shadow);
+}
+
+#stash-layout > #stash-preview {
+  background: var(--brauser-well);
+  box-shadow: var(--brauser-recessed-shadow);
+}
+
+#stash-results-body, #stash-detail {
+  /* Keep both panes usable with zoom and short viewports. */
+  max-block-size: max(13rem, calc(100dvh - 11rem));
+  overflow: auto;
+  overflow-anchor: none;
+}
+
+#stash-results-heading { margin: .125rem .25rem .5rem; }
+#stash-results-body { padding: .25rem; }
+#stash-list { list-style: none; padding: 0; margin: 0; }
+#stash-list li:not(:last-child) {
+  border-block-end: 1px solid var(--edge);
+  box-shadow: var(--brauser-groove);
+}
+
+.stash-row {
+  display: block;
+  inline-size: 100%;
+  padding: .5rem .625rem;
+  border-color: transparent;
+  border-radius: .5rem;
+  background: transparent;
+  box-shadow: none;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.stash-row[aria-current="true"] { box-shadow: inset 2px 0 var(--accent), var(--brauser-raised-control-shadow); }
+
+.stash-row-title { display: block; font-size: .95rem; font-weight: 650; }
+.stash-source, .stash-row-meta { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+.stash-row-meta { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .625rem; }
+.stash-row-coverage, .stash-pinned { color: var(--text); font-weight: 650; }
+#stash-more { margin-block-start: .625rem; }
+#stash-back { margin-block-end: .75rem; font-size: .875rem; }
+#stash-detail { padding: .25rem; overflow-wrap: anywhere; }
+#stash-detail h2 { margin-block: .25rem .625rem; font-size: 1.25rem; }
+.stash-actions { margin-block-end: .875rem; font-size: .875rem; }
+.stash-actions a { display: inline-flex; align-items: center; color: var(--accent); }
+.stash-summary-status { margin-block-end: .375rem; color: var(--muted); font-size: .875rem; font-weight: 650; }
+.stash-overview { white-space: pre-wrap; }
+.stash-context {
+  display: grid;
+  gap: .375rem;
+  margin-block-start: .875rem;
+  padding-block-start: .625rem;
+  border-block-start: 1px solid var(--edge);
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.stash-meta > span {
+  padding: .125rem .5rem;
+  border: 1px solid var(--edge);
+  border-radius: 1rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 48rem) {
+  #stash-layout { grid-template-columns: minmax(0, 1fr); }
+  #stash-layout[data-view="results"] #stash-preview,
+  #stash-layout[data-view="detail"] #stash-results { display: none; }
+}
+
+@media (forced-colors: active) {
+  .stash-filters button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+.stash-filters button[aria-pressed="true"] { color: var(--accent); }
+.stash-filters button[aria-pressed="true"], .stash-row[aria-current="true"] { border-color: Highlight; }
+  :is(button, input, select, summary, a, h2):focus-visible { outline-color: Highlight; }
+}

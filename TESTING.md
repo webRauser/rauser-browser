@@ -27,10 +27,15 @@ write checks.
 
 Extension controller/model and real-browser checks cover late query/context
 replies, matching selection after filters, empty library and no matches,
-pagination, explicit navigation beyond filters, text-only hostile titles,
-reading coverage and source/summary actions. Accessibility runs the Explorer
-in setup, configured, disconnected and configuration-error states in both
-themes, plus keyboard access to the launch, rows, filters and connections.
+manual and scroll-triggered pagination, explicit navigation beyond filters,
+text-only hostile titles, reading coverage and source/summary actions.
+Automatic paging checks cover deferred requests, selection and scroll position,
+exhaustion, and recovery of a filtered search after a snapshot conflict.
+Check that wheel scrolling and End resume automatic paging from keyboard focus.
+A focused paging button must hand off focus when an automatic request finishes.
+Accessibility runs the Explorer in setup, configured, disconnected and
+configuration-error states in both themes, plus keyboard access to the launch,
+rows, filters and connections.
 The focused map uses the same evidence and selection action as the ordinary
 connection list; the list stays available as the semantic navigation surface.
 
@@ -45,15 +50,56 @@ Exercise first save, retry and two URLs for the same artifact key.
 A source with no summary remains listed, and an owned summary saved later for
 that key appears without rewriting the entry. Check that Mark done persists
 across reopening the vault and preserves both the source entry and summary.
+Test Undo and Move to To read with two configurations sharing one selected
+home. Check exact retries, stale Undo after a later completion, independent
+pin state and the original Done receipt. Confirm that the reading controls
+stay keyboard-accessible as entries leave the active list.
 Unowned occupants, replaced folders and stale versions or settings must
 refuse without replacing files.
 
+The required Linux Accessibility job also runs the compiled Stash page in
+two disposable on-disk Chrome profiles. Each profile sends framed requests
+to a separate scripted native host process over the browser test bridge.
+The hosts share one temporary Stash home. The test checks completion, Undo,
+moving an item back to To read, refusal of a stale Undo from the other
+profile, and preservation of the original Done receipt. A missing browser
+or scripted host fails the test.
+
+To run it locally on macOS or Linux after `npm run build:extension`:
+
+```sh
+cargo build --locked -p brauser --features scripted-dialogs --bin brauser --target-dir target/stash-browser
+node --test extension/tests/a11y/stash-shared-profiles.test.mjs
+```
+
+Set `CHROME_PATH` if the [default browser path](#accessibility-checks-in-a-real-browser)
+does not apply. A Linux native build needs `pkg-config` and `libwayland-dev`.
+
+For the browser queue, exercise search, activation, the first preview action
+and Back to results by keyboard at 320, 640, 900 and 1200 CSS pixels in both
+themes. Use a later-page selection and a result set exactly two pages long.
+Insert a newer save before next refresh and check that the last previously
+loaded row, selection and visible scroll anchor survive. Cover a failed or
+exhausted refresh, an exhaustive removal and a changed selected home.
+
 The sidebar tests use scripted native replies to cover existing summary
 reuse, the ordinary summary run, a missing harness, and opening or focusing
-the Stash tab. Browser checks use synthetic replies and verify list selection,
-search, completion, and safe source and summary actions with the shared
-Explorer styles. The required Accessibility job includes the Stash journeys
-and their wide-light and narrow-dark axe cases.
+the Stash tab. With a blocked or unreadable summary path, check that the save
+succeeds, a repeated save preserves the entry bytes, and no summary run starts.
+
+The synthetic browser checks include whole, partial, page-only and unknown
+coverage, plus missing, blocked and unavailable summaries. Follow Retry summary
+through a synthetic sign-in redirect and check that Stash starts no extraction
+or summary run. On return after an ordinary summary is saved, retain the row
+and move focus from Retry summary to Open summary. The required Accessibility
+job includes wide-light and narrow-dark axe cases.
+
+For expanded search, check a content-only hit after a limited empty reply,
+literal snippets, all three extra filters together, and unavailable saved content
+that leaves title and other checked matches visible. Cover a changed checked folder
+and reading state, an older host refusing the extra filters, and a repeated
+search cursor. The browser keeps accepted rows, search inputs and keyboard
+selection on refusal and offers an explicit restart.
 
 ## Accessibility checks in a real browser
 
@@ -62,8 +108,16 @@ They verify stable tab/composer coordinates through view switches, long page tit
 They also measure the page card and note heading across plain, summarized, and unsupported tabs at 320 and 420 pixels in both themes.
 Native Options/Activity popovers are checked for initial closure, bounded size, Escape/focus return and mutual light-dismiss.
 Existing keyboard flows continue through these disclosures to page inclusion, folder selection, focus sessions and saved commands.
+The layout checks measure the gap under the composer and confirm that Tasks shares the Options and Activity row.
+The narrow footer must show the full Activity warning while Tasks shows a running count.
 All fixtures are synthetic; this does not establish which build Chrome has loaded or validate a live harness.
 
+
+The summary reader check opens the saved body through Explorer and Stash,
+verifies the source link and Escape focus return, and checks that pasted
+Markdown cannot create images or unsafe links. The isolated macOS smoke also
+opens a summary written by a scripted run from the sidebar and checks its
+overview and source address through the real native host.
 
 Accessibility tests use axe-core through playwright-core against a real headless Chromium, launched through `scripts/a11y-browser.mjs` (`a11yBrowser(t)`; open pages with `browser.newContext()` then `context.newPage()`, because AxeBuilder rejects `browser.newPage()`). The packages are exact-pinned devDependencies (`playwright-core` 1.64.1, `@axe-core/playwright` 4.14.0, `axe-core` 4.14.0); nothing downloads a browser (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`). CI runs them once, in the ubuntu `Accessibility` job of `.github/workflows/ci.yml`, with `CHROME_PATH` set to the runner image's Google Chrome and `BRAUSER_REQUIRE_A11Y_TESTS=1`; they no longer run in the per-OS builds.
 
@@ -96,7 +150,7 @@ server, real page, folder picker or network access is involved.
 
 These 32 combinations fail on every critical or serious axe violation.
 Additional audits cover Recent, the Capture Site and Page patterns reviews,
-the adapter editor, agent-start errors and task dismissal. Each audit reports
+the management directory at a narrow width, the adapter editor, agent-start errors and task dismissal. Each audit reports
 all violation IDs and impact levels plus `manual_review` entries for axe's
 incomplete checks and their selectors. Incomplete results remain unresolved
 manual work; they are never counted as automated passes. A seeded unnamed
@@ -372,13 +426,15 @@ It validates the scripted host's version and absolute test config path before se
 Keep its target directory separate from ordinary workspace builds, which produce a non-scripted binary of the same name.
 Each host process uses a disposable selected home, support path and diagnostics directory and inherits no harness configuration.
 The built panel forwards its worker messages to the real worker and native messages to the same disposable config and home.
-All page and panel requests are fulfilled locally or aborted, and no fixture follows a destination.
+All page and panel requests are fulfilled locally or aborted. The first phase leaves the checked destination unvisited.
 
 The fixture holds publication after the exact source batch is accepted and checks the panel's real detail reply and **Not collected** state.
 It loses only the first publication receipt, checks the exact retry and the single complete marker, and forwards the producer's actual session hint through the panel's storage event.
 The check compares accepted activity, checked log provenance, native index detail, owned source Markdown and the panel's separate collection and list times.
 A newer unavailable attempt retains the partial list's time and focused link, and a later complete-empty attempt clears the list.
 The recorded destination's measures and file bytes stay the same. The unvisited destination is represented only in checked link evidence, even when recognition requires an original query value that capture strips.
+Before a separate navigation, the recognized destination's **Linked from** shows the source with the dated partial scan. It has no arrival, artifact file or Explorer entry.
+Then the worker's existing new-tab opener event and target commit are delivered in an hourly aggregate. The built panel and Explorer show **Arrived via** with the last recorded date independently of the retained backlink.
 
 The component checks cover collector visibility, frame scope, labels and bounds, as well as native authority, replay, and optional detail versus the independent Explorer and Recent wire shapes.
 The fake-harness summary fixture `summary_link_stage_owns_new_run_and_retries_after_source_success` checks new versus joined run ownership and retry after source success. Worker and service fixtures cover selected frames, paused scope, cancellation and save failures without a live model.
@@ -990,16 +1046,14 @@ save even when `can_retry_save` is true, `follow` ignored,
 order, no `list_runs` without an agent, Enter/Shift+Enter/IME, double Enter,
 per-tab failure lines, `summary and task lines live in their own areas and
 both clear on a tab switch`, the setup warning, restore into the task area
-only, cards across tabs, the draft across a tab switch, the context line,
-`the bar is never pre-filled from the page, the selection or agent text`,
+only, cards across tabs, the draft across a tab switch,
+`the bar is never pre-filled from the page or agent text`,
 the announcement, Reuse and Dismiss, and the PR review cases: `a lost
 start_task answer says the task may have started and restores its card`,
 `a task view without an instruction (a corrupt record) still lists, without
 Reuse`, `a started task clears an earlier restore notice`, `the reworded
 setup warning shows once more to users who saw the old one` (the
-`summarize_warning_seen_v2` flag), `the selection is checked again when Run
-is pressed and when the panel gets focus` and `a repeated identical
-announcement is announced again`).
+`summarize_warning_seen_v2` flag), and `a repeated identical announcement is announced again`).
 
 ## Page-pattern review coverage
 
@@ -1740,7 +1794,7 @@ The macOS smoke's refused-save check reads the first recovery-card textarea;
 its steps and expected dialog count are unchanged.
 Actual Chrome layout and clipboard behavior still need macOS verification.
 
-## SQLite index (cache format 10)
+## SQLite index (cache format 11)
 
 The index tests read `index.db` through rusqlite, never `python3`.
 `host/src/index/tests/sql.rs` opens each query on its own
@@ -1750,7 +1804,8 @@ The index tests read `index.db` through rusqlite, never `python3`.
 of trusting the writer. Never keep a connection open across a tempdir
 cleanup; on Windows an open handle makes the cleanup fail.
 
-- **Outbound cache upgrade.** The format-9 fixture starts with watermarks beyond existing checked markers. Format 10 replays those logs before serving the outbound projection. The link index cases compare incremental and rebuilt results after incomplete entries, duplicate delivery, removed logs and changed log bytes.
+- **Checked link cache upgrade.** The format-9 and format-10 fixtures start with watermarks beyond existing checked markers. Format 11 replays those logs before serving backlinks. The link index cases compare incremental and rebuilt results after incomplete entries, duplicate delivery, removed logs, source-log replacement across files and changed observation winners.
+- **Detail bounds.** Checked backlinks retain complete URLs and set truncation at the row or encoded byte bound. The combined Explorer envelope exercises escaped fields, multibyte titles, the capped backlink set and all five safe arrivals under the native message limit.
 - **Goldens.** Each directory under `host/tests/fixtures/index/` listed in
   `FIXTURES` is a frozen log tree with the read calls to make and what the pre-SQLite index
   answered: the relearn revision, every read API's output, and a canonical

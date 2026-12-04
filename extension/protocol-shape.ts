@@ -247,17 +247,53 @@ function isIncomingTrail(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const trail = value as Record<string, unknown>;
   if (!hasExactKeys(trail, ["source", "transition", "last_seen"]) ||
-    !isArtifactRef(trail.source) || typeof trail.transition !== "string" ||
-    !INCOMING_TRANSITIONS.has(trail.transition) || typeof trail.last_seen !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(trail.last_seen)) return false;
-  // These become explicit links. Never trust a parseable non-web scheme
-  // from an older or damaged host, even though the schema calls it a string.
-  try {
-    const url = (trail.source as Record<string, unknown>).url as string;
-    return url.length <= 8192 && ["http:", "https:"].includes(new URL(url).protocol);
-  } catch {
-    return false;
-  }
+    !isRecordedSource(trail.source) || typeof trail.transition !== "string" ||
+    !INCOMING_TRANSITIONS.has(trail.transition) || !isRecordedDay(trail.last_seen)) return false;
+  return true;
+}
+
+function isRecordedDay(value: unknown): boolean {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const day = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === value;
+}
+
+function isRecordedSource(value: unknown): boolean {
+  return isPlainObject(value) && hasExactKeys(value, ARTIFACT_REF_KEYS) &&
+    isBoundedString(value.artifact_id, 512, 1) && isBoundedString(value.artifact_type, 64, 1) &&
+    isBoundedString(value.title, 2048) && explorerWebUrl(value.url);
+}
+
+const PARTIAL_LINK_REASONS = new Set([
+  "anchor_limit", "target_limit", "byte_limit", "deadline", "policy_changed",
+  "document_unavailable", "document_changed", "restricted_frame", "delivery_gap",
+]);
+
+function isLinkedFromItem(value: unknown): boolean {
+  if (!isPlainObject(value) || !hasExactKeys(value, ["source", "observed_at", "frame_scope", "coverage"]) ||
+    !isRecordedSource(value.source) ||
+    (value.frame_scope !== "top_document" && value.frame_scope !== "selected_document") ||
+    typeof value.observed_at !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/.test(value.observed_at) ||
+    !isRecordedDay(value.observed_at.slice(0, 10)) || !Number.isFinite(Date.parse(value.observed_at)) ||
+    !isPlainObject(value.coverage) || !hasExactKeys(value.coverage, ["state", "reason", "anchors_inspected"])) return false;
+  const coverage = value.coverage;
+  return isUnsignedInteger(coverage.anchors_inspected) && Number(coverage.anchors_inspected) > 0 &&
+    Number(coverage.anchors_inspected) <= 500 && (coverage.state === "complete" ? coverage.reason === null :
+      coverage.state === "partial" && isOneOf(coverage.reason, PARTIAL_LINK_REASONS));
+}
+
+function isLinkedFrom(value: unknown, targetId: string): boolean {
+  if (!isPlainObject(value) || !hasExactKeys(value, ["items", "truncated"]) ||
+    typeof value.truncated !== "boolean" || !isBoundedList(value.items, 8, isLinkedFromItem)) return false;
+  const ids = (value.items as Array<{ source: { artifact_id: string } }>).map((item) => item.source.artifact_id);
+  return !ids.includes(targetId) && new Set(ids).size === ids.length;
+}
+
+function isOptionalLinkedFrom(value: Record<string, unknown>, target: unknown): boolean {
+  return !Object.hasOwn(value, "linked_from") ||
+    (isPlainObject(target) && typeof target.artifact_id === "string" &&
+      isLinkedFrom(value.linked_from, target.artifact_id));
 }
 
 function isArtifact(value: unknown): boolean {
@@ -537,12 +573,19 @@ function isLinkObservationId(value: unknown): value is string {
 }
 
 function isStashId(value: unknown): value is string {
-  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  return typeof value === "string" && value.length === 64 && /^[a-f0-9]{64}$/.test(value);
 }
 
+const STASH_SUMMARY_ISSUES: ReadonlySet<string> = new Set(["conflict", "unavailable"]);
+
 function isStashSummary(value: unknown): boolean {
-  return isPlainObject(value) &&
-    hasExactKeys(value, ["path", "overview", "document_type", "category", "importance", "summarized_at"]) &&
+  if (!isPlainObject(value)) return false;
+  const hasScope = Object.hasOwn(value, "read_scope");
+  return hasExactKeys(value, [
+    "path", "overview", "document_type", "category", "importance", "summarized_at",
+    ...(hasScope ? ["read_scope"] : []),
+  ]) &&
+    (!hasScope || isOneOf(value.read_scope, ANSWER_READ_SCOPES)) &&
     explorerText(value.path, 1024, 1) && /^summaries\/[a-z0-9-]+\.summary\.md$/.test(value.path) &&
     (value.overview === null || explorerText(value.overview, 2400, 1)) &&
     (value.document_type === null || explorerText(value.document_type, 64, 1)) &&
@@ -551,9 +594,48 @@ function isStashSummary(value: unknown): boolean {
     (value.summarized_at === null || isBoundedString(value.summarized_at, 64, 1));
 }
 
+function isStashPin(value: unknown): boolean {
+  return isPlainObject(value) && hasExactKeys(value, ["pinned", "version"]) &&
+    typeof value.pinned === "boolean" && isStashId(value.version);
+}
+
+const STASH_SEARCH_LIMITS: ReadonlySet<string> = new Set(["files", "bytes", "elapsed"]);
+
+function isStashMatch(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  if (value.source === "title" || value.source === "source") return hasExactKeys(value, ["source"]);
+  return (value.source === "summary" || value.source === "note") &&
+    hasExactKeys(value, ["source", "snippet"]) && explorerText(value.snippet, 160, 1) &&
+    !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value.snippet);
+}
+
+function isStashSearchProgress(value: unknown): value is { revision: string; limited_by?: string } {
+  if (!isPlainObject(value)) return false;
+  const limited = Object.hasOwn(value, "limited_by");
+  const notes = Object.hasOwn(value, "notes_unavailable");
+  const summaries = Object.hasOwn(value, "summaries_unavailable");
+  return hasExactKeys(value, ["revision", ...(limited ? ["limited_by"] : []),
+    ...(notes ? ["notes_unavailable"] : []), ...(summaries ? ["summaries_unavailable"] : [])]) &&
+    isStashId(value.revision) && (!limited || isOneOf(value.limited_by, STASH_SEARCH_LIMITS)) &&
+    (!notes || typeof value.notes_unavailable === "boolean") &&
+    (!summaries || typeof value.summaries_unavailable === "boolean");
+}
+
 function isStashItem(value: unknown): boolean {
-  return isPlainObject(value) &&
-    hasExactKeys(value, ["id", "version", "title", "url", "saved_at", "done", "summary"]) &&
+  if (!isPlainObject(value)) return false;
+  const hasIssue = Object.hasOwn(value, "summary_issue");
+  const hasPin = Object.hasOwn(value, "pin");
+  const hasReading = Object.hasOwn(value, "reading_version");
+  const hasMatch = Object.hasOwn(value, "search_match");
+  return hasExactKeys(value, [
+    "id", "version", "title", "url", "saved_at", "done", "summary",
+    ...(hasIssue ? ["summary_issue"] : []), ...(hasPin ? ["pin"] : []), ...(hasMatch ? ["search_match"] : []),
+    ...(hasReading ? ["reading_version"] : []),
+  ]) &&
+    (!hasIssue || (value.summary === null && isOneOf(value.summary_issue, STASH_SUMMARY_ISSUES))) &&
+    (!hasPin || isStashPin(value.pin)) &&
+    (!hasReading || isStashId(value.reading_version)) &&
+    (!hasMatch || isStashMatch(value.search_match)) &&
     isStashId(value.id) && isStashId(value.version) && explorerText(value.title, 300, 1) &&
     explorerWebUrl(value.url) && isBoundedString(value.saved_at, 64, 1) &&
     typeof value.done === "boolean" && (value.summary === null || isStashSummary(value.summary));
@@ -648,24 +730,42 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
         isRecordKey(value.key) && ["stale", "key_changed"].includes(String(value.reason));
     case "artifact_result":
       return typeof value.recognized === "boolean" &&
-        (value.artifact === null || isArtifact(value.artifact)) && hasSummary(value);
+        (value.artifact === null || isArtifact(value.artifact)) && hasSummary(value) &&
+        isOptionalLinkedFrom(value, value.recognized === true ? value.artifact : null);
     case "artifact_list_result":
       return (!Object.hasOwn(value, "page") || isRecentPage(value.page)) &&
         Array.isArray(value.items) && value.items.length <= 32 &&
         value.items.every(isArtifactListItem) && Array.isArray(value.artifact_types) &&
         value.artifact_types.length <= 64 && isStringArray(value.artifact_types) &&
         typeof value.truncated === "boolean";
-    case "stash_page_result":
-      return hasExactKeys(value, ["type", "protocol_version", "request_id", "already_saved", "needs_summary"]) &&
-        typeof value.already_saved === "boolean" && typeof value.needs_summary === "boolean";
+    case "stash_page_result": {
+      const hasIssue = Object.hasOwn(value, "summary_issue");
+      return hasExactKeys(value, [
+        "type", "protocol_version", "request_id", "already_saved", "needs_summary", ...(hasIssue ? ["summary_issue"] : []),
+      ]) && typeof value.already_saved === "boolean" && typeof value.needs_summary === "boolean" &&
+        (!hasIssue || (value.needs_summary === false && isOneOf(value.summary_issue, STASH_SUMMARY_ISSUES)));
+    }
     case "stash_completed":
       return hasExactKeys(value, ["type", "protocol_version", "request_id"]);
+    case "stash_pin_set":
+      return hasExactKeys(value, ["type", "protocol_version", "request_id", "pin"]) && isStashPin(value.pin);
+    case "stash_reading_set":
+      return hasExactKeys(value, ["type", "protocol_version", "request_id", "done", "reading_version"]) &&
+        typeof value.done === "boolean" && isStashId(value.reading_version);
     case "stash_listed": {
-      if (!hasExactKeys(value, ["type", "protocol_version", "request_id", "items", "next"]) ||
+      const hasOrder = Object.hasOwn(value, "pin_order");
+      const hasSearch = Object.hasOwn(value, "search_progress");
+      const progress = value.search_progress;
+      if (!hasExactKeys(value, ["type", "protocol_version", "request_id", "items", "next",
+        ...(hasOrder ? ["pin_order"] : []), ...(hasSearch ? ["search_progress"] : [])]) ||
+        (hasOrder && !isStashId(value.pin_order)) || (hasSearch && !isStashSearchProgress(progress)) ||
         !isBoundedList(value.items, 20, isStashItem)) return false;
       const items = value.items as Array<{ id: string }>;
-      return new Set(items.map((item) => item.id)).size === items.length &&
-        (value.next === null || (items.length === 20 && value.next === items.at(-1)?.id));
+      return items.every((item) => Object.hasOwn(item, "pin") === hasOrder &&
+        (hasSearch || !Object.hasOwn(item, "search_match"))) &&
+        new Set(items.map((item) => item.id)).size === items.length &&
+        (value.next === null || (isStashSearchProgress(progress) && progress.limited_by !== undefined
+          ? isStashId(value.next) : items.length === 20 && value.next === items.at(-1)?.id));
     }
     case "explore_artifacts_result": {
       if (!hasExactKeys(value, ["type", "protocol_version", "request_id", "items", "facets", "total", "library_total", "page"]) ||
@@ -679,9 +779,13 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
         (page.next_offset === null ? end === value.total : page.next_offset === end && end < value.total);
     }
     case "artifact_context_result": {
-      if (!hasExactKeys(value, ["type", "protocol_version", "request_id", "item", "connections", "truncated"]) ||
+      const optional = ["linked_from", "arrived_via"].filter((key) => Object.hasOwn(value, key));
+      if (!hasExactKeys(value, ["type", "protocol_version", "request_id", "item", "connections", "truncated", ...optional]) ||
         (value.item !== null && !isExplorerArtifact(value.item)) ||
-        !isBoundedList(value.connections, 8, isExplorerConnection) || typeof value.truncated !== "boolean") return false;
+        !isBoundedList(value.connections, 8, isExplorerConnection) || typeof value.truncated !== "boolean" ||
+        !isOptionalLinkedFrom(value, value.item) ||
+        (Object.hasOwn(value, "arrived_via") &&
+          (value.item === null || !isBoundedList(value.arrived_via, 5, isIncomingTrail)))) return false;
       const item = value.item as { artifact_id: string } | null;
       const connections = value.connections as Array<{ artifact: { artifact_id: string } }>;
       return item === null ? connections.length === 0 && !value.truncated :
@@ -766,6 +870,10 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
       return true;
     case "summary_opened":
       return typeof value.relative_path === "string";
+    case "summary_read":
+      return hasExactKeys(value, ["type", "protocol_version", "request_id", "source_url", "title", "body"]) &&
+        isBoundedString(value.source_url, 8192, 1) &&
+        typeof value.title === "string" && typeof value.body === "string";
     case "agent_env_listed":
       return Array.isArray(value.names) && value.names.length <= 64 &&
         isStringArray(value.names) && stringOrNull(value.problem);

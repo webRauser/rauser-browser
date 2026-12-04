@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { storageKey } from "../../brand.ts";
-import { activate, audit, browserFixture, enterPanelTab, focused, selectByKeyboard, task } from "./fixture.mjs";
+import { activate, audit, browserFixture, enterPanelTab, focused, selectByKeyboard, setFixtureTheme, task } from "./fixture.mjs";
 
 for (const colorScheme of ["light", "dark"]) {
   test(`outbound links disclosure and destination are keyboard reachable at 280px (${colorScheme})`, async (t) => {
@@ -66,7 +66,7 @@ test("Explorer launch failure signals closed Activity and preserves keyboard foc
     chrome.runtime.getContexts = async () => { throw new Error("Browser refused the Explorer tab"); };
   });
   await activate(page, "#open-explorer", "Space");
-  await page.locator("#activity-summary").filter({ hasText: "Needs attention" }).waitFor();
+  await page.locator("#activity-summary").filter({ hasText: /^Alert$/ }).waitFor();
   assert.equal(await page.locator("#panel-activity").isVisible(), false);
   assert.equal(await page.locator("#activity-open").getAttribute("data-tone"), "warning");
   await focused(page, "#open-explorer");
@@ -86,11 +86,52 @@ test("Explorer filters, saved-summary opening and connections are keyboard acces
   await page.waitForFunction(() => document.querySelectorAll(".explorer-row").length === 3);
   await activate(page, page.locator(".explorer-row").first(), "Enter");
   await activate(page, "#explorer-open-summary", "Space");
-  await page.waitForFunction(() => fixture.requests.some((request) => request.type === "open_summary"));
+  const reader = page.getByRole("dialog", { name: "Saved fixture title" });
+  await reader.getByRole("heading", { name: "Key points" }).waitFor();
+  await focused(page, ".summary-reader-close");
+  await page.keyboard.press("Tab");
+  await focused(page, ".summary-reader-source");
+  const source = reader.getByRole("link", { name: "Open source" });
+  assert.match(await source.getAttribute("href"), /\?source=original$/);
+  assert.equal(await source.getAttribute("target"), "_blank");
+  assert.equal(await source.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(await reader.getByRole("listitem").textContent(), "Verified & ready.");
+  assert.equal(await reader.locator("img").count(), 0);
+  assert.equal(await reader.getByRole("link").count(), 2);
+  await audit(t, page, "explorer/summary-reader");
+  await page.keyboard.press("Escape");
+  await reader.waitFor({ state: "detached" });
+  await focused(page, "#explorer-open-summary");
+  await activate(page, "#explorer-open-summary", "Enter");
+  await reader.waitFor();
+  await page.mouse.click(12, 12);
+  await reader.waitFor({ state: "detached" });
+  await focused(page, "#explorer-open-summary");
   assert.equal(await page.evaluate(() => fixture.requests.some((request) => request.type === "start_run")), false);
   await activate(page, page.locator(".explorer-connection").first(), "Enter");
   await page.waitForFunction(() => /outside|beyond/i.test(document.getElementById("explorer-detail").textContent));
   await audit(t, page, "explorer/keyboard-filter-summary-connection");
+});
+
+test("Dismissing a summary opened from Activity returns focus to Activity", async (t) => {
+  const run = task(1);
+  delete run.instruction;
+  delete run.task_report;
+  run.kind = "summary";
+  run.summary_path = "summaries/fixture.summary.md";
+  const page = await browserFixture(t, "panel", "configured", { runs: [run] });
+  if (!page) return;
+  await activate(page, "#activity-open");
+  await activate(page, "#summary-activity-label");
+  const open = page.locator("#run-area").getByRole("button", { name: "Open summary", exact: true });
+  await activate(page, open);
+  const reader = page.getByRole("dialog", { name: "Saved fixture title" });
+  await reader.getByRole("heading", { name: "Key points" }).waitFor();
+  await page.keyboard.press("Escape");
+  // Wait for the close handler to remove the node. The accessible role
+  // disappears as soon as the browser hides the dialog.
+  await page.locator("dialog.summary-reader").waitFor({ state: "detached" });
+  await focused(page, "#activity-open");
 });
 
 test("optional task notifications can be enabled and disabled by keyboard without losing focus", async (t) => {
@@ -461,8 +502,11 @@ test("a summarized page keeps its refresh action named and keyboard-operable", a
 });
 
 test("Capture Site and Page patterns open by keyboard, escape and return focus", async (t) => {
-  const page = await browserFixture(t, "panel");
+  const page = await browserFixture(t, "panel", "configured", { workerStatus: { policy_expires_at: Date.now() + 60_000 } });
   if (!page) return;
+  const pill = page.locator("#capture-pill");
+  assert.equal(await pill.getAttribute("data-tone"), "off");
+  const offColor = await pill.evaluate((element) => getComputedStyle(element).color);
   await activate(page, "#capture-site");
   await focused(page, "#capture-site-heading");
   await page.locator("#capture-site-save:enabled").waitFor();
@@ -497,6 +541,14 @@ test("Capture Site and Page patterns open by keyboard, escape and return focus",
   await page.waitForFunction(() => fixture.config.adapters.artifacts.length > 0 && document.activeElement.id === "capture-site-task-link");
   assert.equal(await page.locator("#capture-site-task-status").textContent(), "Site Capture in Progress");
   assert.equal(await page.evaluate(() => fixture.requests.filter((request) => request.type === "start_site_draft").length), 1);
+  await page.locator('#capture-pill[data-tone="on"]').waitFor();
+  assert.notEqual(await pill.evaluate((element) => getComputedStyle(element).color), offColor);
+  await page.evaluate(() => {
+    fixture.tab.url = "https://read.example/article";
+    chrome.tabs.onActivated.fire({ tabId: fixture.tab.id, windowId: 1 });
+  });
+  await page.locator('#capture-pill[data-tone="off"]').waitFor();
+  assert.equal(await pill.evaluate((element) => getComputedStyle(element).color), offColor);
 });
 
 test("Remove site reviews, cancels and confirms by keyboard while preserving saved content", async (t) => {
@@ -511,7 +563,7 @@ test("Remove site reviews, cancels and confirms by keyboard while preserving sav
   await focused(page, "#remove-site-heading");
   assert.match(await page.locator("#remove-site-description").textContent(), /notes.*summaries.*history/i);
   for (const colorScheme of ["light", "dark"]) {
-    await page.emulateMedia({ colorScheme });
+    await setFixtureTheme(page, colorScheme);
     const result = await audit(t, page, `panel/remove-site-review/${colorScheme}`);
     assert.deepEqual(result.incomplete.filter(({ id }) => id === "aria-prohibited-attr"), []);
   }
@@ -657,7 +709,6 @@ test("task page scope can be changed by keyboard without submitting or losing a 
   await activate(page, "#task-use-page", "Space");
   assert.equal(await page.locator("#task-use-page").isChecked(), false);
   assert.equal(await page.locator("#task-input").inputValue(), "Organize my notes");
-  assert.equal(await page.locator("#task-context").textContent(), "No page · Runs in your knowledge base");
   assert.equal(await page.evaluate(() => fixture.requests.some((request) => request.type === "start_task")), false);
   await audit(t, page, "panel/task-without-page");
   await activate(page, "#task-run");
@@ -914,10 +965,10 @@ for (const warning of ["overflow_count", "rejected_count"]) {
   test(`closed Activity surfaces ${warning} with no pending records`, async (t) => {
     const page = await browserFixture(t, "panel", "configured", { workerStatus: { queued: 0, [warning]: 2 } });
     if (!page) return;
-    await page.locator("#activity-summary").filter({ hasText: "Needs attention" }).waitFor();
+    await page.locator("#activity-summary").filter({ hasText: /^Alert$/ }).waitFor();
     assert.equal(await page.locator("#panel-activity").isVisible(), false);
     assert.equal(await page.locator("#activity-open").getAttribute("data-tone"), "warning");
-    assert.equal(await page.locator("#capture-pill-label").textContent(), "Capture on");
+    assert.equal(await page.locator("#capture-pill-label").textContent(), "Capture off");
     assert.match(await page.locator("#queue-warning").textContent(), /\S/);
   });
 }
@@ -967,7 +1018,7 @@ for (const access of ["sign_in", "denied", "not_found"]) {
     if (!page) return;
     const answer = page.locator("#run-area .run-card-answer").filter({ hasText: /^Not saved:/ });
     await answer.waitFor({ state: "attached" });
-    await page.locator("#activity-summary").filter({ hasText: "Needs attention" }).waitFor();
+    await page.locator("#activity-summary").filter({ hasText: /^Alert$/ }).waitFor();
     assert.equal(await page.locator("#panel-activity").isVisible(), false);
     assert.equal(await page.locator("#activity-open").getAttribute("data-tone"), "warning");
     await activate(page, "#summary-activity-label");
@@ -987,7 +1038,7 @@ test("closed Activity surfaces a direct site warning and clears it when hidden",
     document.querySelector("#capture-site-agent-run").append(warning);
   });
   await page.locator("#site-activity-label").filter({ hasText: "The AI draft was not used:" }).waitFor({ state: "attached" });
-  await page.locator("#activity-summary").filter({ hasText: "Needs attention" }).waitFor();
+  await page.locator("#activity-summary").filter({ hasText: /^Alert$/ }).waitFor();
   assert.equal(await page.locator("#panel-activity").isVisible(), false);
   assert.equal(await page.locator("#activity-open").getAttribute("data-tone"), "warning");
   await page.evaluate(() => { document.querySelector("#capture-site-agent-run > .warning").hidden = true; });

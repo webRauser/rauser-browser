@@ -10,7 +10,7 @@ import {
   type PanelNotice,
   type WorkerStatus,
 } from "./model.js";
-import { ConfigSession, describe, element, leaseFor, setupProblem, worker } from "./settings.js";
+import { ConfigSession, describe, element, leaseFor, setupProblem, siteOrigins, worker } from "./settings.js";
 import { focusName, sameFocus } from "./focus-session.js";
 import { evaluate } from "./adapter-templates.js";
 import { HostError, PROTOCOL_VERSION, newRequestId } from "./native.js";
@@ -34,6 +34,7 @@ import { armTaskNotifications, taskNoticeSignal } from "./task-notifications.js"
 import { TaskFolderPicker } from "./task-folders.js";
 import { TaskRecall } from "./task-recall.js";
 import { literalTaskInstruction } from "./task-commands.js";
+import { closeSummaryReader, openSummaryReader } from "./summary-reader.js";
 import { readScopeText, summaryLine } from "./summary-text.js";
 import { SharingDraftPanel } from "./sharing-draft-panel.js";
 import { choiceKey, draftScope, focusHeading, gapFooter, gapLines, selectionPreview, type DraftSelection } from "./sharing-drafts.js";
@@ -52,6 +53,7 @@ import type {
   ArtifactRefView,
   ArtifactView,
   ContainedArtifactView,
+  LinkedFromView,
   OutboundLinkCoverageState,
   OutboundLinkItemView,
   OutboundLinkReason,
@@ -143,6 +145,21 @@ function showHostBuild(hostVersion: string): void {
 const settingsButton = element<HTMLButtonElement>("open-settings");
 const explorerButton = element<HTMLButtonElement>("open-explorer");
 const openStashButton = element<HTMLButtonElement>("open-stash");
+const managementDirectory = element<HTMLElement>("management-directory");
+const managementSettingsData = element("management-settings-data");
+const managementExplorerData = element("management-explorer-data");
+const managementStashData = element("management-stash-data");
+const managementTasksData = element("management-tasks-data");
+const managementPages = [
+  { path: "options.html", card: element<HTMLButtonElement>("management-settings"), open: openSettings },
+  { path: "explorer.html", card: element<HTMLButtonElement>("management-explorer"), open: openExplorer },
+  { path: "stash.html", card: element<HTMLButtonElement>("management-stash"), open: openStash },
+  { path: "tasks.html", card: element<HTMLButtonElement>("management-tasks"), open: openTasks },
+];
+type ManagementPage = (typeof managementPages)[number];
+let managementPage: ManagementPage | null = null;
+let managementCountsGeneration = 0;
+const pageArea = element("page-area");
 const stashButton = element<HTMLButtonElement>("stash-page");
 const stashStatus = element<HTMLParagraphElement>("stash-status");
 const setupWarning = element<HTMLDivElement>("setup-warning");
@@ -198,7 +215,10 @@ const outboundLinksCoverage = element<HTMLParagraphElement>("outbound-links-cove
 const outboundLinksRetained = element<HTMLParagraphElement>("outbound-links-retained");
 const outboundLinksEmpty = element<HTMLParagraphElement>("outbound-links-empty");
 const outboundLinksList = element<HTMLUListElement>("outbound-links-list");
-const artifactIncomingCount = element<HTMLSpanElement>("artifact-incoming-count");
+const linkedFrom = element<HTMLDetailsElement>("linked-from");
+const linkedFromStatus = element<HTMLParagraphElement>("linked-from-status");
+const linkedFromList = element<HTMLUListElement>("linked-from-list");
+const linkedFromMore = element<HTMLParagraphElement>("linked-from-more");
 const olderNotes = element<HTMLDivElement>("older-notes");
 const olderNoteList = element<HTMLUListElement>("older-note-list");
 const olderNoteView = element<HTMLDivElement>("older-note-view");
@@ -277,13 +297,14 @@ const taskRunLabel = element<HTMLSpanElement>("task-run-label");
 const taskUsePage = element<HTMLInputElement>("task-use-page");
 const taskFolder = element<HTMLSelectElement>("task-folder");
 const taskFolderPicker = new TaskFolderPicker(taskFolder, renderTaskBar);
-const taskContext = element<HTMLParagraphElement>("task-context");
 const taskHint = element<HTMLParagraphElement>("task-hint");
 const taskHintText = element<HTMLSpanElement>("task-hint-text");
 const taskHintSettings = element<HTMLButtonElement>("task-hint-settings");
 const taskAnnounce = element<HTMLParagraphElement>("task-announce");
 const taskRunArea = element<HTMLDivElement>("task-run-area");
 const taskOpenButton = element<HTMLButtonElement>("task-open");
+const taskOpenCount = element<HTMLSpanElement>("task-open-count");
+const taskOpenState = element<HTMLSpanElement>("task-open-state");
 const taskOptions = element<HTMLElement>("task-options");
 const activityOpen = element<HTMLButtonElement>("activity-open");
 const activitySummary = element<HTMLElement>("activity-summary");
@@ -293,7 +314,7 @@ function updateActivitySummary(): void {
   const dock = element<HTMLElement>("activity-dock");
   const warning = queueWarning.textContent?.trim() || dock.querySelector("#status.error:not(:empty), #status.warning:not(:empty), .run-card:not([hidden])[data-state='failed'], .run-card:not([hidden]) .warning:not(:empty), .run-area:not([hidden]) > .warning:not([hidden]):not(:empty), .run-notice:not([hidden]), .setup-warning:not([hidden])");
   const running = taskOpenButton.dataset.running === "true" || dock.querySelector(".run-card:not([hidden])[data-state='queued'], .run-card:not([hidden])[data-state='running'], .run-line[data-state='running']:not([hidden])");
-  const next = warning ? "Needs attention" : running ? "Running" : "";
+  const next = warning ? "Alert" : running ? "Running" : "";
   if (activitySummary.textContent !== next) activitySummary.textContent = next;
   activityOpen.dataset.tone = warning ? "warning" : running ? "running" : "plain";
 }
@@ -330,6 +351,7 @@ const runCards = new RunCards(runArea, {
   storage: chrome.storage.local,
   openSettings,
   summarySaved: () => void refreshArtifact(true),
+  summaryReturnFocus: activityOpen,
 });
 // Tasks show on the Tasks page; the panel only counts the active ones on
 // its Tasks button and announces a finish (§5.7). It starts once the panel
@@ -338,7 +360,7 @@ const runCards = new RunCards(runArea, {
 // (DESIGN.md §15).
 let tracker: TaskTracker | null = null;
 // What the tracker last reported, and its last list's error, if it failed.
-let tasksRunning = 0;
+let tasksRunning: number | null = null;
 let newestTaskId: string | null = null;
 let trackerError: unknown = null;
 // The task this panel last started, which Tasks ↗ opens.
@@ -419,11 +441,10 @@ let taskStarting = false;
 const runLines = new Map<HTMLElement, { tabId: number; element: HTMLElement }>();
 // What the page area shows for the followed tab; "site-access" means Chrome
 // withdrew Brauser's access, so the task bar says so.
-let pageState: "none" | "unusable" | "site-access" | "note" = "none";
+type PageState = "none" | "unusable" | "site-access" | "note" | "management";
+let pageState: PageState = "none";
 // Whether the followed page had a selection when last checked, which the
 // task bar's context line names. Only a boolean is read from the page.
-let taskSelection: { tabId: number; url: string; selected: boolean } | null = null;
-let selectionSeq = 0;
 // The last worker notice shown, since one can arrive both live and stored.
 let shownNotice: string | null = null;
 let pendingTaskFocus: Extract<PanelNotice, { kind: "focus_task" }> | null = null;
@@ -563,22 +584,12 @@ function renderPageGlyph(): void {
   pageGlyph.dataset.hue = look.hue;
 }
 
-async function openPageSummary(): Promise<void> {
+function openPageSummary(): void {
   const url = summaryPageUrl;
   if (url === null || currentPage?.url !== url) return;
-  try {
-    await session.openSummary(url, summaryPagePath);
-  } catch (error) {
-    show(`Could not open the summary: ${describe(error)}`, true);
-  }
-}
-
-async function openRecentSummary(url: string, summaryPath: string): Promise<void> {
-  try {
-    await session.openSummary(url, summaryPath);
-  } catch (error) {
-    recentStatus.textContent = `Could not open the summary: ${describe(error)}`;
-  }
+  void openSummaryReader(session.host, {
+    url, path: summaryPagePath, title: currentArtifact?.title ?? currentPage.title, revision: session.revision,
+  });
 }
 
 /** Whether an artifact's history holds no measured activity: a summary
@@ -630,17 +641,24 @@ const NAVIGATION_LABELS: Readonly<Record<string, string>> = {
   reload: "Reload", keyword: "Keyword", keyword_generated: "Generated keyword",
 };
 
-function renderIncoming(trails: ArtifactView["incoming_trails"]): void {
-  artifactIncomingCount.textContent = trails.length ? String(trails.length) : "";
+let renderedIncoming: string | undefined;
+let renderedLinkedFrom: string | undefined;
+
+function renderIncoming(trails?: ArtifactView["incoming_trails"]): void {
+  const key = JSON.stringify(trails ?? []);
+  artifactIncomingEmpty.textContent = trails === undefined
+    ? "Recorded navigation is unavailable." : "No known incoming source recorded.";
+  if (key === renderedIncoming) return;
+  renderedIncoming = key;
   artifactIncomingList.replaceChildren();
-  artifactIncomingList.hidden = trails.length === 0;
-  artifactIncomingEmpty.hidden = trails.length !== 0;
-  for (const trail of trails) {
+  for (const trail of trails ?? []) {
+    const url = captureUrl(trail.source.url);
+    if (!url) continue;
     const row = document.createElement("li");
     const label = document.createElement("span");
     label.textContent = `${NAVIGATION_LABELS[trail.transition]} navigation from `;
     const link = document.createElement("a");
-    link.href = trail.source.url;
+    link.href = url.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     link.textContent = trail.source.title || trail.source.artifact_id;
@@ -649,6 +667,41 @@ function renderIncoming(trails: ArtifactView["incoming_trails"]): void {
     row.append(label, link, date);
     artifactIncomingList.append(row);
   }
+  artifactIncomingList.hidden = artifactIncomingList.children.length === 0;
+  artifactIncomingEmpty.hidden = !artifactIncomingList.hidden;
+}
+
+function renderLinkedFrom(view: LinkedFromView | undefined, recognized: boolean): void {
+  linkedFrom.hidden = !recognized;
+  linkedFromMore.hidden = !view?.truncated;
+  linkedFromStatus.textContent = view === undefined ? "Link history is unavailable." :
+    view.items.length || view.truncated ? "Previously observed links to this artifact." :
+      "No links to this artifact recorded in this library.";
+  const items = view?.items ?? [];
+  const key = JSON.stringify(items);
+  // A publication or activity refresh can return the same list while a
+  // keyboard user is on one of its links. Keep those nodes in place.
+  if (key === renderedLinkedFrom) return;
+  renderedLinkedFrom = key;
+  linkedFromList.replaceChildren();
+  for (const item of items) {
+    const url = captureUrl(item.source.url);
+    if (!url) continue;
+    const row = document.createElement("li");
+    const source = document.createElement("a");
+    source.href = url.href;
+    source.target = "_blank";
+    source.rel = "noopener noreferrer";
+    source.textContent = item.source.title || item.source.artifact_id;
+    const observed = document.createElement("time");
+    observed.dateTime = item.observed_at;
+    observed.textContent = item.observed_at.replace("T", " ");
+    const scope = item.frame_scope === "top_document" ? "top document" : "selected document";
+    const coverage = item.coverage.state === "partial" ? " · partial scan" : "";
+    row.append(source, " · Observed ", observed, ` · ${scope}${coverage}`);
+    linkedFromList.append(row);
+  }
+  linkedFromList.hidden = linkedFromList.children.length === 0;
 }
 
 const OUTBOUND_COVERAGE: Record<OutboundLinkCoverageState, string> = {
@@ -696,7 +749,9 @@ function describeOutboundStatus(element: HTMLElement, prefix: string, status: Ou
   time.textContent = status.observed_at.replace("T", " ");
   const { anchors_inspected: count, reason } = status.coverage;
   const detail = document.createElement("span");
-  detail.textContent = ` · ${count} anchor${count === 1 ? "" : "s"} inspected.${reason ? ` ${OUTBOUND_REASON[reason]}` : ""}`;
+  const scope = status.frame_scope === "top_document" ? " · Top document" :
+    status.frame_scope === "selected_document" ? " · Selected document" : "";
+  detail.textContent = `${scope} · ${count} anchor${count === 1 ? "" : "s"} inspected.${reason ? ` ${OUTBOUND_REASON[reason]}` : ""}`;
   element.textContent = prefix;
   element.append(time, detail);
 }
@@ -740,7 +795,7 @@ function renderOutboundLinks(view: OutboundLinksView | undefined, hasArtifact: b
   const coverage = OUTBOUND_COVERAGE[collection.coverage.state];
   outboundLinks.hidden = false;
   outboundLinksState.textContent = coverage;
-  describeOutboundStatus(outboundLinksCoverage, `${coverage} page link collection · `, collection);
+  describeOutboundStatus(outboundLinksCoverage, `${coverage} link scan · `, collection);
   if (snapshot && snapshot.status.observation_id !== collection.observation_id) {
     describeOutboundStatus(outboundLinksRetained, `Showing the earlier ${snapshot.status.coverage.state} list · `, snapshot.status);
     outboundLinksRetained.hidden = false;
@@ -797,8 +852,8 @@ function renderArtifact(artifact: ArtifactView | null, pageUrl: string | null): 
     ? "No activity measured yet"
     : `Focused ${duration(artifact.focused_seconds)} over ${artifact.days_opened} day${artifact.days_opened === 1 ? "" : "s"} · ${duration(artifact.background_seconds)} background · last ${artifact.last_seen}`;
   artifactLinks.textContent = artifact.linked_count
-    ? `${artifact.linked_count} linked artifact${artifact.linked_count === 1 ? "" : "s"}`
-    : "No linked artifacts yet.";
+    ? `${artifact.linked_count} related artifact${artifact.linked_count === 1 ? "" : "s"} from navigation, mentions or containment`
+    : "No navigation, mention or containment connections recorded.";
   renderWithin(artifact.within);
   renderContained(artifact.contained);
   renderIncoming(artifact.incoming_trails);
@@ -811,6 +866,8 @@ function showArtifactUnavailable(page: { url: string }, reason: string): void {
   if (artifactPageUrl !== page.url) renderArtifact(null, null);
   artifactStatus.dataset.state = "unavailable";
   artifactStatus.title = artifactStatus.textContent = `Page details unavailable: ${reason}`;
+  renderIncoming();
+  renderLinkedFrom(undefined, currentArtifact !== null && !policyReloadPending);
   if (session.config?.storage && !policyReloadPending) {
     showOutboundStatus("Unavailable", "Could not load outbound link evidence for this page.");
   }
@@ -835,6 +892,7 @@ const artifactRefresher = new ArtifactRefresher(
     renderPageSummary(response.summary, page.url);
     renderArtifact(response.artifact, page.url);
     renderOutboundLinks(response.outbound_links, response.recognized || response.summary !== null);
+    renderLinkedFrom(response.linked_from, response.recognized);
   },
   (page, error) => showArtifactUnavailable(page, describe(error)),
 );
@@ -844,6 +902,9 @@ function invalidateArtifactLookup(): void {
   artifactRefreshPending = false;
   showOutboundStatus("", "");
   outboundLinks.open = false;
+  renderLinkedFrom(undefined, false);
+  linkedFrom.open = false;
+  renderIncoming();
 }
 
 session.host.onHostExit(() => {
@@ -1041,9 +1102,10 @@ function changing(): boolean {
 }
 
 /** Explain automatic capture from the host snapshot and local narrowing
- * state. Use the worker's compiler/evaluator; page links never enter this
- * decision. Recognition and history on the artifact card remain host-owned. */
-function renderCaptureExplanation(): void {
+ * state and return whether capture rules are enabled for the active origin.
+ * The worker's evaluator determines page-level coverage. Recognition and
+ * history on the artifact card remain host-owned. */
+function renderCaptureExplanation(): boolean {
   pendingAdapterReview = null;
   captureExplanationAction.dataset.action = "settings";
   captureExplanationAction.textContent = "Open settings";
@@ -1052,9 +1114,10 @@ function renderCaptureExplanation(): void {
   if (!currentPage || !config || !session.revision) {
     captureExplanation.hidden = true;
     captureExplanationText.textContent = "";
-    return;
+    return false;
   }
   const state = session.status;
+  let captureOnThisSite = false;
   let reason: string;
   if (session.configIssue || session.adapterIssue) {
     reason = "Capture is unavailable until the configuration is repaired in settings.";
@@ -1068,7 +1131,8 @@ function renderCaptureExplanation(): void {
     reason = "Capture is paused in this browser. Open settings to finish saving the pause.";
   } else if (!captureUrl(currentPage.url)) {
     reason = "Pages whose addresses include sign-in credentials are excluded from capture.";
-  } else if (!session.connected || !state || state.policy_expires_at === null || state.policy_expires_at <= Date.now()) {
+  } else if (policyReloadPending || !session.connected || !state ||
+      state.policy_expires_at === null || state.policy_expires_at <= Date.now()) {
     reason = "Capture settings are unavailable or out of date in this browser. Open settings to refresh them.";
   } else {
     const lease = capturePolicy.restore(leaseFor(config, session.revision));
@@ -1085,9 +1149,10 @@ function renderCaptureExplanation(): void {
       if (result.match) {
         captureExplanation.hidden = true;
         captureExplanationText.textContent = "";
-        return;
+        return true;
       }
       const coverage = siteCoverage(lease.adapters.artifacts, currentPage.url);
+      captureOnThisSite = coverage !== null;
       switch (result.reason) {
         case "out_of_scope": {
           const sentence = coverage && coverageSentence(coverage, "out_of_scope");
@@ -1100,7 +1165,7 @@ function renderCaptureExplanation(): void {
           // The page actions already offer Capture Site beside Save Page.
           captureExplanation.hidden = true;
           captureExplanationText.textContent = "";
-          return;
+          return false;
         case "no_rule": {
           const miss = nearMiss(lease.adapters.artifacts, currentPage.url);
           const adapter = miss && lease.adapters.artifacts[miss.adapter];
@@ -1138,11 +1203,12 @@ function renderCaptureExplanation(): void {
   }
   if (captureExplanationText.textContent !== reason) captureExplanationText.textContent = reason;
   captureExplanation.hidden = false;
+  return captureOnThisSite;
 }
 
 function updateControls(): void {
   captureSite?.render(currentPage, changing());
-  renderCaptureExplanation();
+  const captureOnThisSite = renderCaptureExplanation();
   const connected = session.connected;
   const config = session.config;
   const state = session.status;
@@ -1153,7 +1219,7 @@ function updateControls(): void {
   replayButton.disabled = !connected || changing() || repairing || config?.capture_enabled !== true ||
     state?.pause_pending === true || (state?.queued ?? 0) === 0;
   discardButton.disabled = changing() || (state?.queued ?? 0) === 0;
-  renderCaptureControls();
+  renderCaptureControls(captureOnThisSite);
   dismissButton.disabled = changing() || !state || (!state.last_error &&
     !state.overflow_count && !state.rejected_count);
   const ready = harnessReady(session);
@@ -1164,6 +1230,7 @@ function updateControls(): void {
   stashButton.disabled = !connected || !config?.storage || !session.revision ||
     repairing || summarizing || currentPage?.tabId === undefined;
   renderTaskBar();
+  renderManagementStatus();
   pageSummaryOpen.disabled = !connected;
   for (const open of recentOpenButtons) open.disabled = !connected;
 }
@@ -1177,10 +1244,10 @@ function captureIsOn(): boolean {
 /** The header pill and the strip's one quick action (DESIGN.md §5.7). The
  * action is never the destructive pause: it sends pending records while
  * capture is on, or opens settings to resume a paused capture. */
-function renderCaptureControls(): void {
+function renderCaptureControls(captureOnThisSite: boolean): void {
   const state = session.status;
   const pill = capturePill({
-    captureOn: captureIsOn(),
+    captureOnThisSite,
     queued: state?.queued ?? 0,
     deliveryProblem: Boolean(state?.retry_error || state?.host_error || state?.last_error),
   });
@@ -1246,6 +1313,7 @@ function render(): void {
   const storage = JSON.stringify([session.config?.storage ?? null, session.revision]);
   const storageChanged = storage !== worklogStorage;
   if (storageChanged) {
+    closeSummaryReader();
     lastOutboundPublication = null;
     invalidateArtifactLookup();
   }
@@ -1272,6 +1340,7 @@ function render(): void {
   sharingDraftPanel?.render();
   retryWaitingHistory();
   if (!closed && (reconnected || delivered)) void refreshArtifact(true);
+  if (storageChanged || reconnected || delivered || !connected) refreshManagementCounts();
   if (!closed && delivered && !recentView.hidden && curateWorklog.checked) void loadWorklog();
 }
 
@@ -1309,6 +1378,7 @@ async function reloadConfig(): Promise<void> {
   const generation = policyReloadGeneration;
   const response = await session.reload();
   if (generation === policyReloadGeneration) policyReloadPending = false;
+  refreshManagementCounts();
   sharingDraftPanel?.render();
   if (session.config?.storage) void taskFolderPicker.refresh(session.host);
   if (response.config_issue || response.adapter_issue) {
@@ -1357,6 +1427,8 @@ function scheduleReload(): void {
         if (session.revision !== previousRevision) void notes.reload();
         else void notes.retry();
         void refreshArtifact(true);
+        // The panel may have opened before a harness was configured.
+        if (!closed && !policyReloadPending && tracker === null && session.config?.agent) void refreshTasks();
         // A policy signal can require a reload even when the host's actual
         // revision is unchanged. Restore the invalidated history views too.
         if (!closed && !recentView.hidden && worklogReport === null) void loadWorklog();
@@ -1550,8 +1622,18 @@ async function summarize(stash = false): Promise<void> {
         expected_revision: revision, url: page.url, title: Array.from(wellFormed(page.title.slice(0, 600))).slice(0, 300).join(""),
       }, "stash_page_result");
       stashed = true;
+      const confirmation = result.already_saved ? "Already in Stash." : "Saved to Stash.";
+      if (result.summary_issue) {
+        if (stillFollowing()) {
+          const guidance = result.summary_issue === "conflict"
+            ? "A file is blocking the summary. Review the summary files in your selected home before trying Stash again."
+            : "The summary is temporarily unavailable. Check that your selected home is accessible, then try Stash again.";
+          setStashStatus(`${confirmation} ${guidance}`, true);
+        }
+        return;
+      }
       if (!result.needs_summary) {
-        if (stillFollowing()) setStashStatus(result.already_saved ? "Already in Stash." : "Saved to Stash.");
+        if (stillFollowing()) setStashStatus(confirmation);
         return;
       }
       if (!harnessReady(session)) {
@@ -1591,8 +1673,6 @@ async function summarize(stash = false): Promise<void> {
 
 // --- Task bar (§5.7) ----------------------------------------------------------
 
-const SELECTION_PROBE_MS = 1_000;
-
 /** Why the task bar cannot run a task now, in the order the user should fix
  * it, and whether settings is the fix; null when it can. */
 function taskBlocked(): { text: string; settings: boolean } | null {
@@ -1604,7 +1684,7 @@ function taskBlocked(): { text: string; settings: boolean } | null {
   if (!harnessReady(session)) return { text: TASK_NEEDS_HARNESS_MESSAGE, settings: true };
   if (taskFolderPicker.missing) return { text: "The reused task folder is unavailable. Choose a working folder.", settings: true };
   if (taskUsePage.checked && pageState === "site-access") {
-    return { text: "Re-enable site access in Chrome so the agent can read this page.", settings: false };
+    return { text: "Restore Chrome site access or turn off Include this page in Options.", settings: false };
   }
   if (followedTabId === null) return { text: "Open a browser tab to run a task.", settings: false };
   return null;
@@ -1667,73 +1747,11 @@ function renderTaskBar(): void {
   taskHint.hidden = blocked === null;
   if (taskHintText.textContent !== (blocked?.text ?? "")) taskHintText.textContent = blocked?.text ?? "";
   taskHintSettings.hidden = blocked?.settings !== true;
-  renderTaskContext();
   if (pendingTaskFocus !== null && showNotice(pendingTaskFocus)) void clearStoredNotice();
 }
 
-/** "Uses this page: <title>", naming the selection when the page has one,
- * so the user sees which page a task will get. */
-function renderTaskContext(): void {
-  const page = currentPage;
-  let text = taskFolderPicker.selectedId === null ? "No page · Runs in your knowledge base"
-    : taskFolderPicker.selectedPath === null ? "No page · Choose a working folder"
-    : `No page · Runs in ${taskFolderPicker.selectedPath}`;
-  if (taskUsePage.checked && pageState === "site-access") text = "Page access required · Uncheck Include this page to run without it";
-  if (taskUsePage.checked && page !== null && page.tabId !== undefined) {
-    const selected = taskSelection !== null && taskSelection.selected &&
-      taskSelection.tabId === page.tabId && taskSelection.url === page.url;
-    text = `${selected ? "Uses this page and your selection: " : "Uses this page: "}${page.title}`;
-    if (taskFolderPicker.selectedId !== null) {
-      text = `Folder: ${taskFolderPicker.selectedPath ?? "unavailable"} · ${text}`;
-    }
-  }
-  if (taskContext.textContent !== text) taskContext.textContent = text;
-  taskContext.title = text;
-}
-
-/** Runs in the page: whether any text is selected. Only the boolean leaves
- * the page. */
-function pageHasSelection(): boolean {
-  return (window.getSelection()?.toString() ?? "").trim() !== "";
-}
-
-/** Checks whether the followed page has a selection, for the context line.
- * Chrome has no selection event the panel can hear, so this runs when the
- * panel follows a page and when the bar gets focus. Only with a ready agent:
- * without one no task can run, so the page is not touched. */
-async function probeSelection(): Promise<void> {
-  const seq = ++selectionSeq;
-  const page = currentPage;
-  if (!taskUsePage.checked || page === null || page.tabId === undefined || !harnessReady(session)) {
-    taskSelection = null;
-    renderTaskContext();
-    return;
-  }
-  const tabId = page.tabId;
-  let selected = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const timedOut = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), SELECTION_PROBE_MS);
-    });
-    const results = await Promise.race([
-      chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: pageHasSelection, args: [] }),
-      timedOut,
-    ]);
-    selected = Array.isArray(results) && results.some((frame) => frame?.result === true);
-  } catch {
-    // A page Brauser cannot script reads as having no selection.
-  } finally {
-    clearTimeout(timer);
-  }
-  if (seq !== selectionSeq) return;
-  taskSelection = { tabId, url: page.url, selected };
-  renderTaskContext();
-}
-
 /** Starts the typed task on the followed page. The instruction and the page
- * are taken together now, so the request goes with the page the context
- * line names. Only the user's Enter or Run reaches this. */
+ * are taken together on the user's Enter or Run. */
 async function runTask(): Promise<void> {
   const page = currentPage;
   const instruction = taskInput.value;
@@ -1825,9 +1843,16 @@ function startTracker(): TaskTracker {
       if (trackerError !== null) clearNotice(taskRunArea);
       trackerError = null;
       tasksRunning = running;
+      renderManagementStatus();
       newestTaskId = newestId;
-      const label = running > 0 ? `Tasks · ${running} running ↗` : "Tasks ↗";
-      if (taskOpenButton.textContent !== label) taskOpenButton.textContent = label;
+      const count = running > 0 ? ` · ${running}` : "";
+      const state = running > 0 ? " running" : "";
+      const label = `Tasks${count}${state} ↗`;
+      if (taskOpenButton.title !== label) {
+        taskOpenCount.textContent = count;
+        taskOpenState.textContent = state;
+        taskOpenButton.title = label;
+      }
       taskOpenButton.dataset.running = String(running > 0);
       updateActivitySummary();
     },
@@ -1849,6 +1874,7 @@ async function refreshTasks(): Promise<void> {
     trackerError = null;
   } catch (error) {
     trackerError = error;
+    renderManagementStatus();
     if (!closed) showListFailure(taskRunArea, error, openSettings);
   }
 }
@@ -1888,7 +1914,7 @@ async function checkReuse(): Promise<void> {
 async function restoreCards(): Promise<void> {
   await restoreRunCards([runCards], taskRunArea, {
     host: session.host, now: () => Date.now(), storage: chrome.storage.local, openSettings,
-  }, { keepRecord: tasksRunning > 0 || newestTaskId !== null || trackerError !== null ||
+  }, { keepRecord: (tasksRunning ?? 0) > 0 || newestTaskId !== null || trackerError !== null ||
     (captureSite?.hasRetainedReviews() ?? true) });
   // Summary restoration clears the shared list notice. The task list's
   // last failure still stands, including restores triggered by the worker.
@@ -2158,7 +2184,9 @@ function recentRow(item: ArtifactListItem): HTMLElement {
     // to another record (strip_params, or an adapter added or removed).
     const url = item.url;
     const path = item.summary.summary_path;
-    open.addEventListener("click", () => void openRecentSummary(url, path));
+    const revision = session.revision;
+    open.setAttribute("aria-haspopup", "dialog");
+    open.addEventListener("click", () => void openSummaryReader(session.host, { url, path, title: item.title, revision }));
     row.append(open);
   }
   return row;
@@ -2760,7 +2788,83 @@ function selectView(view: "page" | "recent"): void {
   recentTab.tabIndex = recent ? 0 : -1;
   if (recent) {
     void Promise.all([loadRecent(), loadWorklog()]);
+  } else {
+    refreshManagementCounts();
   }
+}
+
+function managementPageFor(url: string): ManagementPage | null {
+  const [base] = url.split(/[?#]/, 1);
+  return managementPages.find(({ path }) => chrome.runtime.getURL(path) === base) ?? null;
+}
+
+function showManagementPage(page: ManagementPage | null): void {
+  if (managementPage === page) return;
+  managementPage = page;
+  managementCountsGeneration++;
+  managementDirectory.hidden = page === null;
+  pageArea.hidden = page !== null;
+  for (const { card } of managementPages) {
+    if (card === page?.card) {
+      card.setAttribute("aria-current", "page");
+      card.setAttribute("aria-disabled", "true");
+    } else {
+      card.removeAttribute("aria-current");
+      card.removeAttribute("aria-disabled");
+    }
+  }
+  if (page !== null) {
+    managementExplorerData.textContent = "Loading count…";
+    managementStashData.textContent = "Loading count…";
+    renderManagementStatus();
+    refreshManagementCounts();
+  }
+}
+
+function renderManagementStatus(): void {
+  if (managementDirectory.hidden) return;
+  const { config, connected, configIssue, adapterIssue } = session;
+  const sites = config && connected && !configIssue && !adapterIssue && !policyReloadPending
+    ? siteOrigins(config.adapters).length : null;
+  managementSettingsData.textContent = sites === null ? "Settings unavailable"
+    : `Capture ${captureIsOn() ? "on" : "off"} · ${sites} configured site${sites === 1 ? "" : "s"}`;
+  managementTasksData.textContent = !connected || trackerError !== null ? "Task activity unavailable"
+    : tasksRunning !== null ? `${tasksRunning} active task${tasksRunning === 1 ? "" : "s"}`
+    : config?.agent ? "Loading task activity…" : "AI harness not set up";
+}
+
+/** The directory reads one bounded page from each library, using the
+ * selected home's revision. Late replies must not cross a tab or home change. */
+function refreshManagementCounts(): void {
+  if (closed || managementDirectory.hidden) return;
+  const generation = ++managementCountsGeneration;
+  const { config, connected, revision, configIssue } = session;
+  if (!connected || !revision || !config?.storage || configIssue || policyReloadPending) {
+    const message = connected && config && !config.storage && !configIssue && !policyReloadPending
+      ? "Home folder needed" : "Count unavailable";
+    managementExplorerData.textContent = message;
+    managementStashData.textContent = message;
+    return;
+  }
+  if (pageView.hidden || document.visibilityState === "hidden") return;
+  const write = (target: HTMLElement, text: string) => {
+    if (!closed && generation === managementCountsGeneration && session.revision === revision &&
+        !policyReloadPending && session.connected) target.textContent = text;
+  };
+  const request = { protocol_version: PROTOCOL_VERSION, expected_revision: revision };
+  void session.host.call({
+    ...request, type: "explore_artifacts", request_id: newRequestId(),
+    query: null, source: null, artifact_type: null, category: null, document_type: null, reading: null,
+    limit: 1, page: { offset: 0 },
+  }, "explore_artifacts_result").then(({ library_total: count }) => {
+    write(managementExplorerData, `${count.toLocaleString()} artifact${count === 1 ? "" : "s"} in library`);
+  }, () => write(managementExplorerData, "Count unavailable"));
+  void session.host.call({
+    ...request, type: "list_stash", request_id: newRequestId(), state: "open", query: "", after: null,
+  }, "stash_listed").then(({ items, next }) => {
+    const count = items.length;
+    write(managementStashData, `${count}${next === null ? "" : "+"} page${count === 1 ? "" : "s"} to read`);
+  }, () => write(managementStashData, "Count unavailable"));
 }
 
 function copyWorklog(): void {
@@ -2789,33 +2893,32 @@ async function refreshActiveTab(): Promise<void> {
   await refreshSiteAccess(tab);
 }
 
-function showPageArea(state: "none" | "unusable" | "site-access" | "note"): void {
+function showPageArea(state: PageState, page: ManagementPage | null = null): void {
   pageState = state;
+  showManagementPage(page);
   pageUnusable.hidden = state !== "unusable";
   siteAccessWarning.hidden = state !== "site-access";
   noteEditor.hidden = state !== "note";
   preservedNotes.hidden = state !== "note";
 }
 
-async function showNoPage(title: string, state: "none" | "unusable" | "site-access"): Promise<void> {
+async function showNoPage(title: string, state: Exclude<PageState, "note">, page: ManagementPage | null = null): Promise<void> {
   resetPreservedNotes();
   currentPage = null;
   setStashStatus("");
   checkedTabRefreshSeq = tabRefreshSeq;
   pageState = state;
   runCards.follow(null);
-  taskSelection = null;
-  selectionSeq++;
   updateControls();
   void refreshArtifact();
   pageTitle.textContent = pageTitle.title = title;
   renderPageGlyph();
-  showPageArea(state);
+  showPageArea(state, page);
   await notes.showPage(null);
 }
 
-/** Decides between the note editor, the "not a web page" state, and the one
- * site-access banner for `tab`. Brauser holds HTTP(S) access from install, so
+/** Chooses the management directory, note editor, or one of the unavailable
+ * states for `tab`. Brauser holds HTTP(S) access from install, so
  * Chrome withholds a tab's address only for pages outside it (chrome://, New
  * Tab, file://) or after the user withdrew that access in Chrome. */
 async function refreshSiteAccess(tab: ChromeTab | undefined): Promise<void> {
@@ -2823,6 +2926,21 @@ async function refreshSiteAccess(tab: ChromeTab | undefined): Promise<void> {
   clearRunLineUnlessFor(tab?.id);
   if (!tab || tab.incognito) {
     await showNoPage("No page yet", "none");
+    return;
+  }
+
+  let management = managementPageFor(tab.url ?? "");
+  if (tab.url === undefined && tab.id !== undefined) {
+    // Without the tabs permission Chrome may withhold the URL. Check only
+    // this tab's top-level extension document before checking site access.
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: ["TAB"], tabIds: [tab.id], frameIds: [0],
+    }).catch(() => []);
+    if (seq !== tabRefreshSeq) return;
+    management = managementPageFor(contexts.find(({ tabId }) => tabId === tab.id)?.documentUrl ?? "");
+  }
+  if (management) {
+    await showNoPage("", "management", management);
     return;
   }
 
@@ -2876,8 +2994,6 @@ async function refreshSiteAccess(tab: ChromeTab | undefined): Promise<void> {
   }
   // Run cards follow the page too, so another page's cards go with it.
   runCards.follow(tab.url);
-  // The bar keeps the user's draft; its context line names this page.
-  void probeSelection();
   // Another page's summary line, and its Open summary, go now rather than
   // when this page's lookup returns.
   if (summaryPageUrl !== tab.url) renderPageSummary(null, null);
@@ -3048,31 +3164,35 @@ taskCommandInsert.addEventListener("click", () => {
   taskOptions.hidePopover?.();
   taskInput.focus();
 });
-taskUsePage.addEventListener("change", () => { renderTaskBar(); void probeSelection(); });
+taskUsePage.addEventListener("change", renderTaskBar);
 taskInput.addEventListener("input", () => taskRecall.edited());
-taskInput.addEventListener("focus", () => void probeSelection());
-// The selection may have changed in the page since the bar got focus: check
-// again as Run is pressed and when the panel's window gets focus back.
-taskRunButton.addEventListener("pointerdown", () => void probeSelection());
-window.addEventListener("focus", () => void probeSelection());
+window.addEventListener("focus", refreshManagementCounts);
 taskHintSettings.addEventListener("click", openSettings);
 taskOpenButton.addEventListener("click", openTasks);
-explorerButton.addEventListener("click", () => {
+function openExplorer(): void {
   void openExplorerPage(chrome).catch((error: unknown) => {
     show(`Could not open Artifact Explorer: ${describe(error)}`, true);
   });
-});
-openStashButton.addEventListener("click", () => {
+}
+function openStash(): void {
   void openStashPage(chrome).catch((error: unknown) => {
     show(`Could not open Brauser Stash: ${describe(error)}`, true);
   });
-});
+}
+explorerButton.addEventListener("click", openExplorer);
+openStashButton.addEventListener("click", openStash);
+for (const page of managementPages) {
+  page.card.addEventListener("click", () => {
+    if (page !== managementPage) page.open();
+  });
+}
 // The tracker does not poll while the panel is hidden; showing it again
 // catches up at once.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") return;
   taskNoticeSignal("task_notice_opened");
   if (tracker !== null) void refreshTasks();
+  refreshManagementCounts();
   void checkForUpdate();
 });
 
@@ -3112,7 +3232,8 @@ async function reloadForUpdate(): Promise<void> {
 }
 updateReloadButton.addEventListener("click", () => void reloadForUpdate());
 void checkForUpdate();
-pageSummaryOpen.addEventListener("click", () => void openPageSummary());
+pageSummaryOpen.setAttribute("aria-haspopup", "dialog");
+pageSummaryOpen.addEventListener("click", openPageSummary);
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.id === chrome.runtime.id && isPanelNotice(message) && showNotice(message)) {
     void clearStoredNotice();
@@ -3124,12 +3245,15 @@ session.watchPolicy(() => {
   // reply from the old home/revision cannot publish during that wait.
   policyReloadPending = true;
   policyReloadGeneration++;
+  updateControls();
   lastOutboundPublication = null;
   invalidateArtifactLookup();
   invalidateRecent();
   recentStatus.textContent = "Settings changed. Reloading Recent…";
   resetWorklogSelection();
   sharingDraftPanel?.render();
+  renderManagementStatus();
+  refreshManagementCounts();
   worklogText.textContent = "Settings changed. Reloading worklog…";
   scheduleReload();
 });

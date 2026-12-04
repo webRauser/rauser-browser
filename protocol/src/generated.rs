@@ -251,6 +251,15 @@ pub struct StashPageResult {
     pub request_id: String,
     pub already_saved: bool,
     pub needs_summary: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_issue: Option<StashSummaryIssue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StashSummaryIssue {
+    Conflict,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,8 +270,76 @@ pub struct ListStashRequest {
     pub expected_revision: String,
     pub state: String,
     pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<StashSearchQuery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_pin: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_reading: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_order: Option<String>,
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub after: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StashSearchQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<StashSearchCoverage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StashSearchCoverage {
+    Whole,
+    Partial,
+    PageOnly,
+    Unknown,
+    Missing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StashSearchMatchSource {
+    Title,
+    Source,
+    Summary,
+    Note,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StashSearchMatch {
+    pub source: StashSearchMatchSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StashSearchLimit {
+    Files,
+    Bytes,
+    Elapsed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StashSearchProgress {
+    pub revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited_by: Option<StashSearchLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_unavailable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summaries_unavailable: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,7 +361,57 @@ pub struct StashCompleted {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct StashPin {
+    pub pinned: bool,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetStashPinRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub expected_revision: String,
+    pub id: String,
+    pub version: String,
+    pub pin_version: String,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StashPinSet {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub pin: StashPin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetStashReadingRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub expected_revision: String,
+    pub id: String,
+    pub version: String,
+    pub reading_version: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StashReadingSet {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub done: bool,
+    pub reading_version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StashSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_scope: Option<AnswerReadScope>,
     pub path: String,
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub overview: Option<String>,
@@ -307,8 +434,16 @@ pub struct StashItem {
     pub url: String,
     pub saved_at: String,
     pub done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<StashPin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_match: Option<StashSearchMatch>,
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub summary: Option<StashSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_issue: Option<StashSummaryIssue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,6 +452,10 @@ pub struct StashListed {
     pub protocol_version: u32,
     pub request_id: String,
     pub items: Vec<StashItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_progress: Option<StashSearchProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_order: Option<String>,
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub next: Option<String>,
 }
@@ -426,6 +565,10 @@ pub struct ArtifactContextResult {
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub item: Option<ExplorerArtifact>,
     pub connections: Vec<ExplorerConnection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_from: Option<LinkedFromView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrived_via: Option<Vec<IncomingTrailView>>,
     pub truncated: bool,
 }
 
@@ -1170,6 +1313,8 @@ pub struct OutboundLinkStatusView {
     pub observed_at: String,
     pub source_kind: OutboundLinkSourceKind,
     pub source_event_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_scope: Option<OutboundLinkFrameScope>,
     pub coverage: OutboundLinkCoverage,
 }
 
@@ -1198,6 +1343,22 @@ pub struct OutboundLinksView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct LinkedFromItemView {
+    pub source: ArtifactRefView,
+    pub observed_at: String,
+    pub frame_scope: OutboundLinkFrameScope,
+    pub coverage: OutboundLinkCoverage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkedFromView {
+    pub items: Vec<LinkedFromItemView>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ArtifactResult {
     pub protocol_version: u32,
     pub request_id: String,
@@ -1208,6 +1369,8 @@ pub struct ArtifactResult {
     pub summary: Option<SummaryView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outbound_links: Option<OutboundLinksView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_from: Option<LinkedFromView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1715,6 +1878,28 @@ pub struct SummaryOpened {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ReadSummaryRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub url: String,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub summary_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummaryRead {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub source_url: String,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GetAgentEnvRequest {
     pub protocol_version: u32,
     pub request_id: String,
@@ -2215,6 +2400,8 @@ pub enum Request {
     StashPage(StashPageRequest),
     ListStash(ListStashRequest),
     CompleteStash(CompleteStashRequest),
+    SetStashPin(SetStashPinRequest),
+    SetStashReading(SetStashReadingRequest),
     ExploreArtifacts(ExploreArtifactsRequest),
     GetArtifactContext(GetArtifactContextRequest),
     SaveEvidence(SaveEvidenceRequest),
@@ -2247,6 +2434,7 @@ pub enum Request {
     RetrySave(RetrySaveRequest),
     OpenPath(OpenPathRequest),
     OpenSummary(OpenSummaryRequest),
+    ReadSummary(ReadSummaryRequest),
     GetAgentEnv(GetAgentEnvRequest),
     DraftSite(DraftSiteRequest),
     StartSiteDraft(StartSiteDraftRequest),
@@ -2279,6 +2467,8 @@ impl Request {
             Self::StashPage(value) => value.protocol_version,
             Self::ListStash(value) => value.protocol_version,
             Self::CompleteStash(value) => value.protocol_version,
+            Self::SetStashPin(value) => value.protocol_version,
+            Self::SetStashReading(value) => value.protocol_version,
             Self::ExploreArtifacts(value) => value.protocol_version,
             Self::GetArtifactContext(value) => value.protocol_version,
             Self::SaveEvidence(value) => value.protocol_version,
@@ -2311,6 +2501,7 @@ impl Request {
             Self::RetrySave(value) => value.protocol_version,
             Self::OpenPath(value) => value.protocol_version,
             Self::OpenSummary(value) => value.protocol_version,
+            Self::ReadSummary(value) => value.protocol_version,
             Self::GetAgentEnv(value) => value.protocol_version,
             Self::DraftSite(value) => value.protocol_version,
             Self::StartSiteDraft(value) => value.protocol_version,
@@ -2343,6 +2534,8 @@ impl Request {
             Self::StashPage(value) => &value.request_id,
             Self::ListStash(value) => &value.request_id,
             Self::CompleteStash(value) => &value.request_id,
+            Self::SetStashPin(value) => &value.request_id,
+            Self::SetStashReading(value) => &value.request_id,
             Self::ExploreArtifacts(value) => &value.request_id,
             Self::GetArtifactContext(value) => &value.request_id,
             Self::SaveEvidence(value) => &value.request_id,
@@ -2375,6 +2568,7 @@ impl Request {
             Self::RetrySave(value) => &value.request_id,
             Self::OpenPath(value) => &value.request_id,
             Self::OpenSummary(value) => &value.request_id,
+            Self::ReadSummary(value) => &value.request_id,
             Self::GetAgentEnv(value) => &value.request_id,
             Self::DraftSite(value) => &value.request_id,
             Self::StartSiteDraft(value) => &value.request_id,
@@ -2409,6 +2603,8 @@ pub enum Response {
     StashPageResult(StashPageResult),
     StashListed(StashListed),
     StashCompleted(StashCompleted),
+    StashPinSet(StashPinSet),
+    StashReadingSet(StashReadingSet),
     ExploreArtifactsResult(ExploreArtifactsResult),
     ArtifactContextResult(ArtifactContextResult),
     EvidenceSaved(EvidenceSaved),
@@ -2440,6 +2636,7 @@ pub enum Response {
     RunUpdated(RunUpdated),
     PathOpened(PathOpened),
     SummaryOpened(SummaryOpened),
+    SummaryRead(SummaryRead),
     AgentEnvListed(AgentEnvListed),
     SiteDrafted(SiteDrafted),
     SiteDraftChecked(SiteDraftChecked),
@@ -2462,6 +2659,8 @@ impl Response {
             Self::StashPageResult(value) => value.protocol_version,
             Self::StashListed(value) => value.protocol_version,
             Self::StashCompleted(value) => value.protocol_version,
+            Self::StashPinSet(value) => value.protocol_version,
+            Self::StashReadingSet(value) => value.protocol_version,
             Self::ExploreArtifactsResult(value) => value.protocol_version,
             Self::ArtifactContextResult(value) => value.protocol_version,
             Self::EvidenceSaved(value) => value.protocol_version,
@@ -2493,6 +2692,7 @@ impl Response {
             Self::RunUpdated(value) => value.protocol_version,
             Self::PathOpened(value) => value.protocol_version,
             Self::SummaryOpened(value) => value.protocol_version,
+            Self::SummaryRead(value) => value.protocol_version,
             Self::AgentEnvListed(value) => value.protocol_version,
             Self::SiteDrafted(value) => value.protocol_version,
             Self::SiteDraftChecked(value) => value.protocol_version,
@@ -2515,6 +2715,8 @@ impl Response {
             Self::StashPageResult(value) => &value.request_id,
             Self::StashListed(value) => &value.request_id,
             Self::StashCompleted(value) => &value.request_id,
+            Self::StashPinSet(value) => &value.request_id,
+            Self::StashReadingSet(value) => &value.request_id,
             Self::ExploreArtifactsResult(value) => &value.request_id,
             Self::ArtifactContextResult(value) => &value.request_id,
             Self::EvidenceSaved(value) => &value.request_id,
@@ -2546,6 +2748,7 @@ impl Response {
             Self::RunUpdated(value) => &value.request_id,
             Self::PathOpened(value) => &value.request_id,
             Self::SummaryOpened(value) => &value.request_id,
+            Self::SummaryRead(value) => &value.request_id,
             Self::AgentEnvListed(value) => &value.request_id,
             Self::SiteDrafted(value) => &value.request_id,
             Self::SiteDraftChecked(value) => &value.request_id,

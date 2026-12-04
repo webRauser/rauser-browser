@@ -467,19 +467,68 @@ The additive protocol-v8 Stash messages accept the current
 `expected_revision` under the config lock and use the picked home's
 filesystem identity. `stash_page` accepts only the source URL and title.
 The host derives the explicit-summary record key and writes or finds its
-create-only entry. The result has `already_saved` and `needs_summary`.
-When the latter is true, the sidebar can launch the ordinary `start_run`.
+create-only entry before looking up its owned summary. The result has
+`already_saved` and `needs_summary`. The optional `summary_issue` reports an
+unrelated occupant (`conflict`) or a temporarily failed lookup
+(`unavailable`). When it is present, the link has been saved and
+`needs_summary` is false. When `needs_summary` is true, the sidebar can
+launch the ordinary `start_run`.
 
 `list_stash` accepts `open`, `done` or `all`, a title or source query, and
 an optional last-entry ID (null for the first page). It returns up to 20
 owned entries and the next continuation ID. Summary metadata and the
-openable path come from the checked file for the entry's record key. A
-missing continuation returns `conflict`.
+openable path come from the checked file for the entry's record key. An
+owned summary can include `read_scope` as `whole`, `partial` or `page_only`.
+Absent scope means unknown coverage. A row can carry `summary_issue` when
+its summary is unavailable. A missing continuation returns `conflict`.
+Update the host and extension together for these checked response shapes.
 
 `complete_stash` accepts an entry ID and its current version (the digest
-of its exact bytes). It writes a create-only completion receipt bound to
-that entry, and repeat completions return `stash_completed`. Entry and
-summary contents are preserved.
+of its exact bytes). It marks the current reading state Done and returns
+`stash_completed`. The first completion creates an exact receipt and later
+changes preserve it as history.
+
+`include_reading: true` adds a `reading_version` to each returned item. Set
+it on each page where reading controls need to act. `set_stash_reading`
+accepts the entry `id`, saved-receipt `version`, `reading_version` and desired
+`done` boolean. The host returns `stash_reading_set` with the current
+`done` and `reading_version`. An exact retry of the latest change returns its
+existing version. Other stale requests receive `conflict`. Both read and
+write requests require the same configuration revision checks, and a
+reading-state change preserves the entry, summary and independent pin.
+
+`list_stash` also accepts optional `include_pin: true` on each page. It
+then projects `pin: { pinned, version }` for every entry and sorts pinned
+entries first before taking a page, with newest saves first in each
+group. Continue with the response's `next` entry ID as `after` and echo
+its `pin_order` revision. The host binds that revision to the selected home,
+reading status, normalized query and latest pin change. A missing or stale
+order revision returns `conflict` before emitting rows. Omit the option
+and revision for the legacy item shape, ordering and cursor.
+
+`set_stash_pin` accepts the entry `id`, saved-receipt `version`,
+independent `pin_version` and explicit desired `pinned` boolean. It
+returns `stash_pin_set` with the current `pin` state. An exact replay
+of the latest transition for an entry returns its existing version,
+while other stale versions return `conflict`. Older hosts reject the
+new option and mutation request. Older clients omit them and keep
+using ordinary Stash lists and completion.
+
+The Stash home-format guard also applies to pin-aware lists and writes.
+An unsupported or uncheckable marker causes a `conflict` response.
+
+An optional `search` object extends `list_stash` to checked summary and note
+content and accepts `source_host`, `document_type` and `coverage` filters.
+The reply includes `search_progress.revision` and a `search_match` for each
+row that matched a nonempty query. Only summary and note matches carry a
+snippet. Continuations repeat the filters and revision. The revision binds
+the checked home and content folders, receipt and reading order, and exact
+search context. If `limited_by` is present, `next` can identify the last
+examined entry even when no items matched. The optional flags
+`notes_unavailable` and `summaries_unavailable` mark incomplete content
+coverage in that batch. Without a
+work limit, a non-null cursor identifies the last displayed row of a full
+page. Requests that omit `search` keep their existing response shape.
 
 `list_artifacts` accepts optional `summary_reading` (`limited`, `whole`, or
 `unknown`), applied before the response cap to the day's latest renderable
@@ -495,6 +544,14 @@ unrecognized page answers `recognized: false` and a null `artifact`, but its
 page's `web.page` identity, or a removed adapter's recorded artifact); a
 failed lookup there leaves `summary` null rather than erroring. A summary is
 never counted as an open, so it adds to no worklog or Recent open count.
+
+`read_summary` uses the same URL, nullable `summary_path`, ownership checks
+and optional `expected_revision` as `open_summary`. It returns `summary_read`
+with the document `title`, its Markdown `body` and `source_url` from the
+file's Brauser identity block. The body omits frontmatter and the generated
+page and page-note link row. The host returns the bytes checked by the vault
+without calling the desktop opener or starting an agent. The native frame
+limit applies to the response.
 
 `open_summary` accepts an additive optional `expected_revision`. Explorer
 supplies the library revision it is browsing; a mismatch is refused under
@@ -880,11 +937,12 @@ This is a direct native write from a browser selection gesture, with no service
 or worker-message relay authority. Older hosts refuse the new request; deploy
 host and extension together. See DESIGN.md §5.3a for the storage contract.
 
-### Durable outbound-link observations (inactive additive v8 prerequisite)
+### Durable outbound-link observations and detail (v8)
 
 `record_outbound_links { observation }` answers `outbound_links_recorded` with the stable `observation_id`, independent `VisitOutcome`, bounded reason and optional relative log path.
 `OutboundLinkObservation`, its source, coverage and target types are defined in `schema.json` and generated for both languages.
-No current extension producer sends this request; collection, index projection and presentation are later prerequisites for activation.
+This direct producer route remains available for compatible callers.
+The extension stages and publishes checked link observations through the v8 staged exchange. The index projects them for This page, Explorer detail and outbound source Markdown.
 Older hosts refuse the additive request with `invalid_request`; existing capture messages and old log bytes are unchanged.
 
 The source reference contains only lookup claims: `kind` (`activity` or `summary`), canonical UUID `event_id`, exact `occurred_at` and original `url`.
@@ -897,7 +955,7 @@ Saved summaries retain their durable source identity and explicit-capture author
 Both timestamps pass the ordinary capture delivery window (30 days past, five minutes future).
 Activity observations fall within the source's hour, including its start and excluding the next hour.
 Summary observations may precede answer/save by the queued execution interval but cannot follow the source timestamp.
-Later summary integration must stage one checked snapshot on its owning run and publish only after that run's matching saved source succeeds; this request alone is not a fresh summary gesture.
+Summary capture stages a checked snapshot on its owning run and publishes after that run's matching saved source succeeds. The direct request supplies no summary gesture.
 
 All targets require the current enabled, scoped adapter matcher, using original URLs before normalization or parameter stripping.
 The host verifies every claimed artifact ID/type, even for duplicates and self-links, then deduplicates by artifact identity and removes the source identity.
@@ -928,7 +986,17 @@ The source inherits its durable capture's removed names; `source_unknown: true` 
 Empty additive fields are omitted so old provenance serialization and frozen v1/v2/v3 single and compact-batch recovery remain unchanged.
 Strict history scans retain checked observations, positions and conflicts separately, include them in revision/relearning inputs, and refuse recognizable damaged markers or malformed provenance.
 They do not fold observations into activity, visits, measures, Recent, mentions or containment; targets can have identity evidence without an artifact row.
-`host/src/capture/links.rs::links_marker` is the checked capture-time reader for later projection.
+`host/src/capture/links.rs::links_marker` is the checked capture-time reader for index replay.
 Stable dispatched IDs and normalized payloads replay through the existing checked writer and exact prepared intent; conflicting ID/source reuse refuses.
 An enrichment failure never rolls back its successful source.
 After activation, older hosts cannot safely perform identity/relearning review over new markers and may omit observations from ordinary rebuilds; re-upgrade to restore those views from unchanged evidence.
+
+`artifact_result` and recorded `artifact_context_result` detail optionally carry `linked_from { items, truncated }`.
+The host returns up to eight eligible distinct recorded sources, newest positive observation first, with original `observed_at`, `frame_scope` and `coverage`.
+Each source is backed by the winning owned indexed source event. A recognized target can have detail and backlinks before its first recorded activity.
+An empty successful result describes the retained checked evidence. The optional field can be absent on an older host or ineligible detail. Index failures return unavailable history.
+The host uses the eight-row and 64 KiB encoded section caps, retaining whole source records and setting `truncated` when it omits an eligible source.
+Explorer context also optionally returns `arrived_via` with up to five `IncomingTrailView` source/transition pairs, and This page uses `ArtifactView.incoming_trails`.
+The recorded local day comes from aggregated navigation and is independent of the checked link list. Validate the source and date before the cap.
+The existing optional `outbound_links` detail retains the latest usable scan and latest attempt separately. Its status can include `frame_scope`.
+Deploy the paired host and extension because older Explorer envelope validators enforce exact keys.

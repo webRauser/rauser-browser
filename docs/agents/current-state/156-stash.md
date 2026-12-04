@@ -1,5 +1,5 @@
 # Brauser Stash
 
-Built: save a page once per host-derived record key, reuse or request its summary, find and preview saved pages in an Artifact Explorer-style tab, and mark entries done with create-only completion receipts that preserve the entry and summary
+Built: save a link independently of summary availability, browse a responsive preview with reading coverage and an explicit retry handoff, keep the loaded place across same-home refreshes, search checked summaries and notes with filters, pin personal priorities, and mark entries done, undo a fresh completion and move a Done entry back to To read across ordinary profiles sharing one Stash
 
 Pointer: DESIGN.md §5.4

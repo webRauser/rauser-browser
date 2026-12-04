@@ -158,7 +158,10 @@ export interface StashPageResult {
   request_id: string;
   already_saved: boolean;
   needs_summary: boolean;
+  summary_issue?: StashSummaryIssue;
 }
+
+export type StashSummaryIssue = "conflict" | "unavailable";
 
 export interface ListStashRequest {
   type: "list_stash";
@@ -167,7 +170,36 @@ export interface ListStashRequest {
   expected_revision: string;
   state: string;
   query: string;
+  search?: StashSearchQuery;
+  include_pin?: boolean;
+  include_reading?: boolean;
+  pin_order?: string;
   after: string | null;
+}
+
+export interface StashSearchQuery {
+  source_host?: string;
+  document_type?: string;
+  coverage?: StashSearchCoverage;
+  revision?: string;
+}
+
+export type StashSearchCoverage = "whole" | "partial" | "page_only" | "unknown" | "missing";
+
+export type StashSearchMatchSource = "title" | "source" | "summary" | "note";
+
+export interface StashSearchMatch {
+  source: StashSearchMatchSource;
+  snippet?: string;
+}
+
+export type StashSearchLimit = "files" | "bytes" | "elapsed";
+
+export interface StashSearchProgress {
+  revision: string;
+  limited_by?: StashSearchLimit;
+  notes_unavailable?: boolean;
+  summaries_unavailable?: boolean;
 }
 
 export interface CompleteStashRequest {
@@ -185,7 +217,50 @@ export interface StashCompleted {
   request_id: string;
 }
 
+export interface StashPin {
+  pinned: boolean;
+  version: string;
+}
+
+export interface SetStashPinRequest {
+  type: "set_stash_pin";
+  protocol_version: 8;
+  request_id: string;
+  expected_revision: string;
+  id: string;
+  version: string;
+  pin_version: string;
+  pinned: boolean;
+}
+
+export interface StashPinSet {
+  type: "stash_pin_set";
+  protocol_version: 8;
+  request_id: string;
+  pin: StashPin;
+}
+
+export interface SetStashReadingRequest {
+  type: "set_stash_reading";
+  protocol_version: 8;
+  request_id: string;
+  expected_revision: string;
+  id: string;
+  version: string;
+  reading_version: string;
+  done: boolean;
+}
+
+export interface StashReadingSet {
+  type: "stash_reading_set";
+  protocol_version: 8;
+  request_id: string;
+  done: boolean;
+  reading_version: string;
+}
+
 export interface StashSummary {
+  read_scope?: AnswerReadScope;
   path: string;
   overview: string | null;
   document_type: string | null;
@@ -201,7 +276,11 @@ export interface StashItem {
   url: string;
   saved_at: string;
   done: boolean;
+  pin?: StashPin;
+  reading_version?: string;
+  search_match?: StashSearchMatch;
   summary: StashSummary | null;
+  summary_issue?: StashSummaryIssue;
 }
 
 export interface StashListed {
@@ -209,6 +288,8 @@ export interface StashListed {
   protocol_version: 8;
   request_id: string;
   items: StashItem[];
+  search_progress?: StashSearchProgress;
+  pin_order?: string;
   next: string | null;
 }
 
@@ -292,6 +373,8 @@ export interface ArtifactContextResult {
   request_id: string;
   item: ExplorerArtifact | null;
   connections: ExplorerConnection[];
+  linked_from?: LinkedFromView;
+  arrived_via?: IncomingTrailView[];
   truncated: boolean;
 }
 
@@ -867,6 +950,7 @@ export interface OutboundLinkStatusView {
   observed_at: string;
   source_kind: OutboundLinkSourceKind;
   source_event_id: string;
+  frame_scope?: OutboundLinkFrameScope;
   coverage: OutboundLinkCoverage;
 }
 
@@ -885,6 +969,18 @@ export interface OutboundLinksView {
   snapshot: OutboundLinkSnapshotView | null;
 }
 
+export interface LinkedFromItemView {
+  source: ArtifactRefView;
+  observed_at: string;
+  frame_scope: OutboundLinkFrameScope;
+  coverage: OutboundLinkCoverage;
+}
+
+export interface LinkedFromView {
+  items: LinkedFromItemView[];
+  truncated: boolean;
+}
+
 export interface ArtifactResult {
   type: "artifact_result";
   protocol_version: 8;
@@ -893,6 +989,7 @@ export interface ArtifactResult {
   artifact: ArtifactView | null;
   summary: SummaryView | null;
   outbound_links?: OutboundLinksView;
+  linked_from?: LinkedFromView;
 }
 
 export interface ArtifactListResult {
@@ -1223,6 +1320,24 @@ export interface SummaryOpened {
   relative_path: string;
 }
 
+export interface ReadSummaryRequest {
+  type: "read_summary";
+  protocol_version: 8;
+  request_id: string;
+  url: string;
+  summary_path: string | null;
+  expected_revision?: string;
+}
+
+export interface SummaryRead {
+  type: "summary_read";
+  protocol_version: 8;
+  request_id: string;
+  source_url: string;
+  title: string;
+  body: string;
+}
+
 export interface GetAgentEnvRequest {
   type: "get_agent_env";
   protocol_version: 8;
@@ -1548,6 +1663,6 @@ export interface TaskFoldersListed {
   folders: TaskFolderChoice[];
 }
 
-export type Request = StageOutboundLinksRequest | PublishOutboundLinksRequest | DrainOutboundLinksRequest | RecordOutboundLinksRequest | StashPageRequest | ListStashRequest | CompleteStashRequest | ExploreArtifactsRequest | GetArtifactContextRequest | SaveEvidenceRequest | GetAdapterRepairRequest | ReplaceAdaptersRequest | HelloRequest | GetConfigRequest | UpdateConfigRequest | ChooseFolderRequest | RecordVisitRequest | RecordActivityRequest | RecordBatchRequest | RecordWhyRequest | LoadNoteRequest | SaveNoteRequest | UseArtifactNoteRequest | ViewOlderNoteRequest | ListPreservedNotesRequest | ViewPreservedNoteRequest | GetArtifactRequest | ListArtifactsRequest | WorklogRequest | RefreshArtifactsRequest | DiscoverHarnessesRequest | SetUpHarnessRequest | StartRunRequest | GetRunRequest | ListRunsRequest | CancelRunRequest | RetrySaveRequest | OpenPathRequest | OpenSummaryRequest | GetAgentEnvRequest | DraftSiteRequest | StartSiteDraftRequest | StartTaskRequest | ListTaskCommandsRequest | GetTaskCommandSettingsRequest | SaveTaskCommandsRequest | SaveTaskNoteRequest | StartAutoSummaryRequest | CheckSiteDraftRequest | WorklogReportRequest | WorklogChoicesRequest | WorklogFocusChoicesRequest | CheckCaptureSiteRequest | GetSiteRestoreRequest | ForgetAdoptedContractsRequest | ServiceHelloRequest | ListTaskFoldersRequest | AddTaskFolderRequest | RemoveTaskFolderRequest;
+export type Request = StageOutboundLinksRequest | PublishOutboundLinksRequest | DrainOutboundLinksRequest | RecordOutboundLinksRequest | StashPageRequest | ListStashRequest | CompleteStashRequest | SetStashPinRequest | SetStashReadingRequest | ExploreArtifactsRequest | GetArtifactContextRequest | SaveEvidenceRequest | GetAdapterRepairRequest | ReplaceAdaptersRequest | HelloRequest | GetConfigRequest | UpdateConfigRequest | ChooseFolderRequest | RecordVisitRequest | RecordActivityRequest | RecordBatchRequest | RecordWhyRequest | LoadNoteRequest | SaveNoteRequest | UseArtifactNoteRequest | ViewOlderNoteRequest | ListPreservedNotesRequest | ViewPreservedNoteRequest | GetArtifactRequest | ListArtifactsRequest | WorklogRequest | RefreshArtifactsRequest | DiscoverHarnessesRequest | SetUpHarnessRequest | StartRunRequest | GetRunRequest | ListRunsRequest | CancelRunRequest | RetrySaveRequest | OpenPathRequest | OpenSummaryRequest | ReadSummaryRequest | GetAgentEnvRequest | DraftSiteRequest | StartSiteDraftRequest | StartTaskRequest | ListTaskCommandsRequest | GetTaskCommandSettingsRequest | SaveTaskCommandsRequest | SaveTaskNoteRequest | StartAutoSummaryRequest | CheckSiteDraftRequest | WorklogReportRequest | WorklogChoicesRequest | WorklogFocusChoicesRequest | CheckCaptureSiteRequest | GetSiteRestoreRequest | ForgetAdoptedContractsRequest | ServiceHelloRequest | ListTaskFoldersRequest | AddTaskFolderRequest | RemoveTaskFolderRequest;
 
-export type Response = OutboundLinksStaged | OutboundLinksDrained | OutboundLinksRecorded | StashPageResult | StashListed | StashCompleted | ExploreArtifactsResult | ArtifactContextResult | EvidenceSaved | TaskCommandsListed | TaskCommandSettings | AdapterRepairLoaded | PreservedNotesListed | HelloResult | ConfigResult | ConfigUpdated | FolderChosen | VisitRecorded | ActivityRecorded | BatchRecorded | WhyRecorded | NoteLoaded | NoteSaved | TaskNoteSaved | NoteConflict | ArtifactResult | ArtifactListResult | WorklogResult | ArtifactsRefreshed | HarnessesDiscovered | RunStarted | AutoSummarySkippedResponse | RunFetched | RunsListed | RunUpdated | PathOpened | SummaryOpened | AgentEnvListed | SiteDrafted | SiteDraftChecked | WorklogReported | WorklogChoicesResult | WorklogFocusChoicesResult | CaptureSiteChecked | SiteRestoreLoaded | ServiceReady | ErrorResponse | TaskFoldersListed;
+export type Response = OutboundLinksStaged | OutboundLinksDrained | OutboundLinksRecorded | StashPageResult | StashListed | StashCompleted | StashPinSet | StashReadingSet | ExploreArtifactsResult | ArtifactContextResult | EvidenceSaved | TaskCommandsListed | TaskCommandSettings | AdapterRepairLoaded | PreservedNotesListed | HelloResult | ConfigResult | ConfigUpdated | FolderChosen | VisitRecorded | ActivityRecorded | BatchRecorded | WhyRecorded | NoteLoaded | NoteSaved | TaskNoteSaved | NoteConflict | ArtifactResult | ArtifactListResult | WorklogResult | ArtifactsRefreshed | HarnessesDiscovered | RunStarted | AutoSummarySkippedResponse | RunFetched | RunsListed | RunUpdated | PathOpened | SummaryOpened | SummaryRead | AgentEnvListed | SiteDrafted | SiteDraftChecked | WorklogReported | WorklogChoicesResult | WorklogFocusChoicesResult | CaptureSiteChecked | SiteRestoreLoaded | ServiceReady | ErrorResponse | TaskFoldersListed;

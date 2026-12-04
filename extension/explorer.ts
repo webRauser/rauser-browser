@@ -1,16 +1,18 @@
 // A full browser tab over the local captured library. This page starts no
 // agent, changes no capture policy, and writes no artifact metadata.
-import type { ExplorerArtifact, ExplorerConnection, ExplorerFacet } from "../protocol/ts/generated.js";
+import type { ArtifactRefView, ExplorerArtifact, ExplorerConnection, ExplorerFacet } from "../protocol/ts/generated.js";
 import { manifestBuild } from "./build-update.js";
 import { initDiag } from "./diag.js";
 import {
-  ExplorerController, connectionExplanation, emptyExplorerFilters, explorerErrorText, safeExplorerUrl,
+  ExplorerController, arrivalExplanation, connectionExplanation, emptyExplorerFilters, explorerErrorText, safeExplorerUrl,
   type ExplorerFilters, type ExplorerState,
 } from "./explorer-model.js";
 import { HostClient, HostError, PROTOCOL_VERSION, UNSUPPORTED_REQUEST_TEXT, newRequestId } from "./native.js";
 import { artifactLook, compactDuration } from "./panel-look.js";
 import { describe, element } from "./settings.js";
+import { closeSummaryReader, openSummaryReader } from "./summary-reader.js";
 import { readScopeText } from "./summary-text.js";
+import { POLICY_STORAGE_KEY, isPolicyLease } from "./model.js";
 
 initDiag("explorer");
 
@@ -48,6 +50,7 @@ let renderedDetail = "";
 let previewedArtifactId: string | null = null;
 let renderedMap = "";
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
+let scrollingWithRowFocus = false;
 const rows = new Map<string, HTMLButtonElement>();
 const facetKeys = new WeakMap<HTMLSelectElement, string>();
 
@@ -58,6 +61,33 @@ const controller = new ExplorerController({
     expected_revision: expectedRevision, artifact_id: artifactId,
   }, "artifact_context_result"),
 }, render);
+
+function rowHasKeyboardFocus(): boolean {
+  return document.activeElement?.matches(".explorer-row:focus-visible") === true;
+}
+
+// The viewport clips the button against both the results pane and the page.
+// Keep the manual button reachable when tabbing through the rows.
+const moreObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
+  if (closed || more.hidden || !entries.at(-1)?.isIntersecting || document.activeElement === more) return;
+  if (!scrollingWithRowFocus && rowHasKeyboardFocus()) return;
+  void controller.more();
+}) : null;
+
+function watchMore(recheck = false): void {
+  const watch = !closed && !more.hidden && !controller.state.moreLoading;
+  if (!watch || recheck) {
+    moreObserver?.disconnect();
+    moreObserver?.takeRecords();
+  }
+  if (watch) moreObserver?.observe(more);
+}
+
+function resumePaging(): void {
+  if (scrollingWithRowFocus || !rowHasKeyboardFocus()) return;
+  scrollingWithRowFocus = true;
+  watchMore(true);
+}
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -159,23 +189,73 @@ function renderConnections(state: ExplorerState): HTMLElement[] {
   return nodes;
 }
 
-async function openSummary(item: ExplorerArtifact, button: HTMLButtonElement): Promise<void> {
-  const expectedRevision = revision;
-  if (!item.summary || expectedRevision === null || closed || button.getAttribute("aria-disabled") === "true") return;
-  button.setAttribute("aria-disabled", "true");
-  try {
-    await host.call({
-      type: "open_summary", protocol_version: PROTOCOL_VERSION, request_id: newRequestId(),
-      url: item.url, summary_path: item.summary.summary_path, expected_revision: expectedRevision,
-    }, "summary_opened");
-    if (!closed && controller.state.selected?.artifact_id === item.artifact_id) setStatus("Opened the saved summary.");
-  } catch (error) {
-    if (!closed && controller.state.selected?.artifact_id === item.artifact_id) setStatus(`Could not open the saved summary: ${describe(error)}`, true);
-  } finally { button.setAttribute("aria-disabled", "false"); }
+function evidenceSource(source: ArtifactRefView, description: string | Node): HTMLLIElement {
+  const row = make("li");
+  const select = make("button", "explorer-evidence-source");
+  select.type = "button";
+  const label = make("strong", "", source.title || source.artifact_id);
+  const explanation = make("span", "explorer-explanation");
+  explanation.append(description);
+  select.append(label, explanation);
+  select.addEventListener("click", () => {
+    void controller.select(source.artifact_id, true).then(() => {
+      if (controller.state.selected?.artifact_id === source.artifact_id) detail.querySelector("h2")?.focus();
+    });
+  });
+  row.append(select);
+  return row;
+}
+
+function renderLinkEvidence(state: ExplorerState): HTMLElement[] {
+  const backlinks = make("section", "explorer-related");
+  backlinks.append(make("h3", "", "Linked from"));
+  if (state.linkedFrom === undefined) {
+    backlinks.append(make("p", "explorer-hint", "Link history is unavailable."));
+  } else if (!state.linkedFrom.items.length) {
+    backlinks.append(make("p", "explorer-hint", "No links to this artifact recorded in this library."));
+  } else {
+    backlinks.append(make("p", "explorer-hint", "Previously observed links to this artifact."));
+    const list = make("ul", "explorer-connections");
+    for (const item of state.linkedFrom.items) {
+      const observed = make("time", "", item.observed_at.replace("T", " "));
+      observed.dateTime = item.observed_at;
+      const scope = item.frame_scope === "top_document" ? "top document" : "selected document";
+      const coverage = item.coverage.state === "partial" ? " · partial scan" : "";
+      const description = document.createDocumentFragment();
+      description.append("Observed ", observed, ` · ${scope}${coverage}`);
+      list.append(evidenceSource(item.source, description));
+    }
+    backlinks.append(list);
+  }
+  if (state.linkedFrom?.truncated) {
+    backlinks.append(make("p", "explorer-hint", "More recorded sources are available than this preview shows."));
+  }
+
+  const arrival = make("section", "explorer-related");
+  arrival.append(make("h3", "", "Arrived via"));
+  if (state.arrivedVia === undefined) {
+    arrival.append(make("p", "explorer-hint", "Recorded navigation is unavailable."));
+  } else if (!state.arrivedVia.length) {
+    arrival.append(make("p", "explorer-hint", "No known incoming source recorded."));
+  } else {
+    arrival.append(make("p", "explorer-hint", "Recorded navigation from recognized artifacts."));
+    const list = make("ul", "explorer-connections");
+    list.append(...state.arrivedVia.map((trail) => evidenceSource(trail.source, arrivalExplanation(trail))));
+    arrival.append(list);
+  }
+  return [backlinks, arrival];
+}
+
+function openSummary(item: ExplorerArtifact): void {
+  if (!item.summary || revision === null || closed) return;
+  void openSummaryReader(host, {
+    url: item.url, path: item.summary.summary_path, title: item.title, revision,
+  });
 }
 
 function renderDetail(state: ExplorerState): void {
-  const key = JSON.stringify([state.selected, state.connections, state.contextLoading, state.contextError, state.connectionsTruncated, state.outsideFilters]);
+  const key = JSON.stringify([state.selected, state.connections, state.contextLoading, state.contextError,
+    state.connectionsTruncated, state.outsideFilters, state.linkedFrom, state.arrivedVia]);
   if (key === renderedDetail) return;
   renderedDetail = key;
   const focused = document.activeElement;
@@ -186,7 +266,8 @@ function renderDetail(state: ExplorerState): void {
   const selectionChanged = previewedArtifactId !== (item?.artifact_id ?? null);
   previewedArtifactId = item?.artifact_id ?? null;
   if (!item) {
-    detail.append(make("p", "explorer-empty", state.contextError ?? "Select an artifact to inspect its saved context and connections."));
+    detail.append(make("p", "explorer-empty", state.contextLoading ? "Reading recorded context…" :
+      state.contextError ?? "Select an artifact to inspect its saved context and connections."));
     if (ownedFocus) search.focus();
     return;
   }
@@ -206,7 +287,8 @@ function renderDetail(state: ExplorerState): void {
   const summaryButton = make("button", "", "Open saved summary");
   summaryButton.type = "button"; summaryButton.id = "explorer-open-summary";
   summaryButton.hidden = item.summary === null || url === null;
-  summaryButton.addEventListener("click", () => { void openSummary(item, summaryButton); });
+  summaryButton.setAttribute("aria-haspopup", "dialog");
+  summaryButton.addEventListener("click", () => openSummary(item));
   actions.append(summaryButton);
   if (url) detail.append(actions);
   if (item.summary?.overview) detail.append(make("p", "explorer-overview", item.summary.overview));
@@ -221,7 +303,9 @@ function renderDetail(state: ExplorerState): void {
   if (item.why) context.append(make("p", "explorer-why", `Saved context: ${item.why}`));
   const related = make("div", "explorer-related");
   related.append(...renderConnections(state));
-  detail.append(context, related);
+  detail.append(context);
+  if (!state.contextLoading) detail.append(...renderLinkEvidence(state));
+  detail.append(related);
   if (selectionChanged) detail.scrollTop = 0;
   if (ownedFocus) {
     const replacement = focusedId ? document.getElementById(focusedId) : null;
@@ -290,14 +374,12 @@ function render(state: ExplorerState): void {
   mapView.setAttribute("aria-pressed", String(mapShown));
   listView.setAttribute("aria-pressed", String(!mapShown));
   const hideMore = mapShown || state.page?.next_offset == null;
-  // Hiding a focused native button moves Chrome's focus to the body. Move it
-  // before hiding, and only if the user has not focused something else.
-  if (hideMore && pagerHadFocus) {
-    if (firstAppended && !mapShown) firstAppended.focus();
-    else if (state.error) refresh.focus();
-  }
+  // A focused pager comes after the appended rows in tab order.
+  if (pagerHadFocus && firstAppended && !mapShown) firstAppended.focus();
+  else if (hideMore && pagerHadFocus && state.error) refresh.focus();
   more.hidden = hideMore;
   more.setAttribute("aria-disabled", String(state.moreLoading));
+  watchMore();
   renderDetail(state);
   renderMap(state);
 }
@@ -310,6 +392,7 @@ async function loadFilters(): Promise<void> {
 }
 
 async function initialize(): Promise<void> {
+  closeSummaryReader();
   const generation = ++openingGeneration;
   ready = false; revision = null; bootProblem = false; bootMessage = "Waiting for the native host…";
   controller.clear();
@@ -339,6 +422,26 @@ async function initialize(): Promise<void> {
   }
 }
 
+function invalidateLibrary(message: string): void {
+  closeSummaryReader();
+  openingGeneration += 1;
+  ready = false;
+  revision = null;
+  bootProblem = true;
+  bootMessage = message;
+  controller.clear();
+}
+
+host.onHostExit(() => {
+  if (!closed) invalidateLibrary("Artifact history is unavailable because the native host disconnected. Refresh Explorer to continue.");
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (closed || area !== "local" || !(POLICY_STORAGE_KEY in changes)) return;
+  const lease = changes[POLICY_STORAGE_KEY]!.newValue;
+  if (!isPolicyLease(lease)) invalidateLibrary("Settings changed. Refresh Explorer to continue.");
+  else if (lease.revision !== revision) void initialize();
+});
+
 refresh.addEventListener("click", () => { void initialize(); });
 element<HTMLButtonElement>("explorer-settings").addEventListener("click", () => {
   void chrome.runtime.openOptionsPage().catch((error: unknown) => setStatus(`Could not open settings: ${describe(error)}`, true));
@@ -351,17 +454,24 @@ search.addEventListener("input", () => {
 });
 for (const select of [source, category, artifactType, documentType, reading]) select.addEventListener("change", () => { void loadFilters(); });
 more.addEventListener("click", () => {
-  const oldCount = controller.state.items.length;
-  const focused = document.activeElement === more;
-  void controller.more().then(() => {
-    if (focused && document.activeElement === more) rows.get(controller.state.items[oldCount]?.artifact_id ?? "")?.focus();
-  });
+  if (!more.hidden) void controller.more();
+});
+for (const control of [list, more]) control.addEventListener("focusout", () => {
+  scrollingWithRowFocus = false;
+  // The button may still be in view when the keyboard focus guard clears.
+  watchMore(true);
+});
+window.addEventListener("wheel", resumePaging, { passive: true });
+layout.addEventListener("pointerdown", resumePaging);
+list.addEventListener("keydown", (event) => {
+  if (["ArrowDown", "PageDown", "End"].includes(event.key)) resumePaging();
 });
 listView.addEventListener("click", () => { view = "list"; render(controller.state); });
 mapView.addEventListener("click", () => { view = "map"; render(controller.state); });
 jumpPreview.addEventListener("click", () => { detail.querySelector("h2")?.focus(); });
 window.addEventListener("pagehide", () => {
   closed = true; openingGeneration += 1; controller.dispose(); host.disconnect();
+  watchMore();
   if (searchTimer !== null) clearTimeout(searchTimer);
 });
 

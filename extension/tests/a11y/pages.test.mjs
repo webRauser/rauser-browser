@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AxeBuilder } from "@axe-core/playwright";
-import { activate, assertAccessible, audit, browserFixture, enterPanelTab, explorerArtifact, focused, task } from "./fixture.mjs";
+import { a11yBrowser } from "../../../scripts/a11y-browser.mjs";
+import { ORIGIN, PAGE_URL, activate, assertAccessible, audit, browserFixture, enterPanelTab, explorerArtifact, focused, installChrome, routeFixturePages, setFixtureTheme, task } from "./fixture.mjs";
 
 for (const pageName of ["panel", "options", "tasks", "explorer"]) {
   for (const state of ["setup", "configured", "disconnected", "error"]) {
@@ -13,6 +14,105 @@ for (const pageName of ["panel", "options", "tasks", "explorer"]) {
     }
   }
 }
+
+for (const colorScheme of ["light", "dark"]) {
+  test(`The management directory replaces the empty page view in ${colorScheme}`, async (t) => {
+    const page = await browserFixture(t, "panel", "configured", {
+      colorScheme, viewport: { width: 320, height: 660 }, runs: [task(1, "running")],
+    });
+    if (!page) return;
+    const directory = page.getByRole("navigation", { name: "Brauser pages" });
+    assert.equal(await directory.isVisible(), false);
+
+    // Chrome may return the tab ID without a URL. The extension's top-level
+    // context still identifies its own Stash page, including when it has a hash.
+    await page.evaluate(() => {
+      delete fixture.tab.url;
+      chrome.runtime.getContexts = async (filter) => {
+        if (filter.tabIds?.[0] !== fixture.tab.id || filter.frameIds?.[0] !== 0) return [];
+        return [{ tabId: fixture.tab.id, documentUrl: chrome.runtime.getURL("stash.html#saved") }];
+      };
+      chrome.tabs.onActivated.fire({ tabId: fixture.tab.id, windowId: 1 });
+    });
+    await directory.waitFor();
+    assert.equal(await directory.getByRole("button").count(), 4);
+    const stash = directory.getByRole("button", { name: "Stash" });
+    assert.equal(await stash.getAttribute("aria-current"), "page");
+    assert.equal(await stash.getByText("Current page").isVisible(), true);
+    assert.equal(await page.locator("#page-area").isVisible(), false);
+    assert.equal(await page.locator("#page-note").isVisible(), false);
+    assert.equal(await page.locator("#task-input").isVisible(), true);
+    for (const data of ["Capture on · 0 configured sites", "9 artifacts in library", "0 pages to read", "1 active task"]) {
+      await directory.getByText(data, { exact: true }).waitFor();
+    }
+    assert.equal(await page.evaluate(() => document.querySelector("#page-view").scrollWidth <= document.querySelector("#page-view").clientWidth), true);
+    await audit(t, page, `panel/management-directory/${colorScheme}`);
+    await page.setViewportSize({ width: 485, height: 760 });
+    const settings = await directory.getByRole("button", { name: "Settings" }).boundingBox();
+    const explorer = await directory.getByRole("button", { name: "Artifact Explorer" }).boundingBox();
+    assert.equal(explorer.y, settings.y, "two cards fit on the first row when the panel is wide enough");
+    assert.ok(explorer.x > settings.x);
+    await activate(page, "#management-explorer");
+    assert.equal(await page.evaluate(() => fixture.actions.includes(chrome.runtime.getURL("explorer.html"))), true);
+
+    // An extension page with the same filename belongs to a different origin.
+    await page.evaluate(() => {
+      fixture.tab.url = "chrome-extension://another-extension/stash.html";
+      chrome.tabs.onUpdated.fire(fixture.tab.id, { url: fixture.tab.url }, fixture.tab);
+    });
+    await page.locator("#page-unusable").waitFor();
+    assert.equal(await directory.isVisible(), false);
+    assert.equal(await page.locator("#page-note").isVisible(), true);
+
+    await page.evaluate(() => {
+      fixture.tab.url = chrome.runtime.getURL("tasks.html?source=directory#run");
+      chrome.tabs.onUpdated.fire(fixture.tab.id, { url: fixture.tab.url }, fixture.tab);
+    });
+    await directory.getByRole("button", { name: "Tasks" }).and(page.locator('[aria-current="page"]')).waitFor();
+    assert.equal(await stash.getAttribute("aria-current"), null);
+  });
+}
+
+test("A note that failed to save remains recoverable below the directory", async (t) => {
+  const page = await browserFixture(t, "panel");
+  if (!page) return;
+  await page.locator("#note-body").fill("Draft note to recover.");
+  await page.evaluate(() => {
+    fixture.noteSaveError = true;
+    fixture.tab.url = chrome.runtime.getURL("options.html");
+    chrome.tabs.onUpdated.fire(fixture.tab.id, { url: fixture.tab.url }, fixture.tab);
+  });
+  await page.getByRole("navigation", { name: "Brauser pages" }).waitFor();
+  await page.locator("#note-conflict").waitFor();
+  assert.equal(await page.locator("#note-body").isVisible(), false);
+  assert.equal(await page.locator("#note-recovery-list textarea").inputValue(), "Draft note to recover.");
+});
+
+test("The Tasks card starts showing activity when a harness is configured with the panel open", async (t) => {
+  const page = await browserFixture(t, "panel", "setup", { runs: [task(1, "running")] });
+  if (!page) return;
+  await page.evaluate(() => {
+    fixture.tab.url = chrome.runtime.getURL("options.html");
+    chrome.tabs.onUpdated.fire(fixture.tab.id, { url: fixture.tab.url }, fixture.tab);
+  });
+  const activity = page.locator("#management-tasks-data");
+  await activity.filter({ hasText: "AI harness not set up" }).waitFor();
+  assert.equal(await page.evaluate(() => fixture.requests.some(({ type }) => type === "list_runs")), false);
+
+  await page.evaluate(async () => {
+    fixture.config.agent = {
+      harness: "codex", binary: "/fixture/codex", version: "1.0", timeout_secs: 600, probed_at: new Date().toISOString(),
+    };
+    fixture.revision = "2";
+    await chrome.storage.local.set({
+      brauser_policy_v1: {
+        revision: fixture.revision, expires_at: Date.now() + 60_000, capture_enabled: fixture.config.capture_enabled,
+        adapters: fixture.config.adapters, auto_summary: fixture.config.auto_summary,
+      },
+    });
+  });
+  await activity.filter({ hasText: "1 active task" }).waitFor();
+});
 
 test("Explorer browses a paused library without an agent and pages canonical artifacts", async (t) => {
   const page = await browserFixture(t, "explorer");
@@ -32,15 +132,140 @@ test("Explorer browses a paused library without an agent and pages canonical art
   assert.deepEqual(results.incomplete.filter(({ id }) => id === "aria-prohibited-attr"), [], "the view controls need a permitted named group role");
 });
 
+test("Explorer lazy-loads each page at the end of the list and keeps the selection and scroll position", async (t) => {
+  const page = await browserFixture(t, "explorer", "configured", {
+    viewport: { width: 1200, height: 720 },
+    explorerItems: Array.from({ length: 17 }, (_, n) => explorerArtifact(n + 1)),
+  });
+  if (!page) return;
+  const list = page.getByRole("list", { name: "Captured artifacts" });
+  const chosen = list.getByRole("button", { name: /Release evidence 2 / });
+  await chosen.click();
+  await page.locator("#explorer-detail h2").filter({ hasText: "Release evidence 2" }).waitFor();
+  const offsets = () => page.evaluate(() => fixture.requests
+    .filter(({ type }) => type === "explore_artifacts").map(({ page }) => page.offset));
+  assert.equal(await list.getByRole("listitem").count(), 8);
+  assert.deepEqual(await offsets(), [0]);
+
+  const more = page.getByRole("button", { name: "Load more artifacts" });
+  const scrollBeforeAppend = await more.evaluate((button) => {
+    button.scrollIntoView({ block: "nearest" });
+    return button.parentElement.scrollTop;
+  });
+  await page.locator("#explorer-status").filter({ hasText: "Showing 16 of 17" }).waitFor();
+  assert.deepEqual(await offsets(), [0, 8]);
+  assert.equal(await more.evaluate((button) => button.parentElement.scrollTop), scrollBeforeAppend);
+  assert.equal(await chosen.evaluate((button) => button === document.activeElement), true);
+  assert.equal(await chosen.getAttribute("aria-pressed"), "true");
+
+  await more.evaluate((button) => button.scrollIntoView({ block: "nearest" }));
+  await page.locator("#explorer-status").filter({ hasText: "Showing 17 of 17" }).waitFor();
+  assert.deepEqual(await offsets(), [0, 8, 16]);
+  assert.equal(await list.getByRole("listitem").count(), 17);
+  assert.equal(await more.isVisible(), false);
+  assert.equal(await page.locator("#explorer-detail h2").textContent(), "Release evidence 2");
+  assert.equal(await chosen.evaluate((button) => button === document.activeElement), true);
+});
+
+test("Explorer resumes wheel paging after Tab and gives a focused pager's new rows the next keyboard stops", async (t) => {
+  const page = await browserFixture(t, "explorer", "configured", {
+    viewport: { width: 1200, height: 720 },
+    explorerItems: Array.from({ length: 17 }, (_, n) => explorerArtifact(n + 1)),
+  });
+  if (!page) return;
+  await page.evaluate(() => {
+    const port = fixture.ports.at(-1);
+    const post = port.postMessage;
+    port.postMessage = (request) => {
+      if (request.type === "explore_artifacts" && request.page.offset === 8) {
+        fixture.releaseExplorerPage = () => post(request);
+      } else post(request);
+    };
+  });
+  const more = page.getByRole("button", { name: "Load more artifacts" });
+  await activate(page, '.explorer-row[data-artifact-id="document:2"]', null);
+  // Leave keyboard focus on a row, with the paging button already in view.
+  await more.evaluate(async (button) => {
+    button.scrollIntoView({ block: "nearest" });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await page.evaluate(() => fixture.releaseExplorerPage), undefined);
+  const pane = await page.locator(".explorer-results-body").boundingBox();
+  await page.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2);
+  await page.mouse.wheel(0, 200);
+  await page.waitForFunction(() => typeof fixture.releaseExplorerPage === "function");
+
+  await more.focus();
+  await page.evaluate(() => fixture.releaseExplorerPage());
+  await page.locator("#explorer-status").filter({ hasText: "Showing 16 of 17" }).waitFor();
+  await focused(page, '.explorer-row[data-artifact-id="document:9"]');
+  await page.keyboard.press("Tab");
+  await focused(page, '.explorer-row[data-artifact-id="document:10"]');
+});
+
+test("Explorer lazy-loads when End scrolls from a keyboard-focused row", async (t) => {
+  const page = await browserFixture(t, "explorer", "configured", { viewport: { width: 1200, height: 720 } });
+  if (!page) return;
+  const row = '.explorer-row[data-artifact-id="document:2"]';
+  await activate(page, row, null);
+  await page.keyboard.press("End");
+  await page.locator("#explorer-status").filter({ hasText: "Showing 9 of 9" }).waitFor();
+  await focused(page, row);
+});
+
+test("Explorer keeps filtered rows after a lazy-load conflict at narrow widths and resumes after refresh", async (t) => {
+  const page = await browserFixture(t, "explorer", "configured", {
+    viewport: { width: 640, height: 720 },
+    explorerItems: Array.from({ length: 17 }, (_, n) => explorerArtifact(n + 1)),
+  });
+  if (!page) return;
+  const status = page.locator("#explorer-status");
+  const more = page.getByRole("button", { name: "Load more artifacts" });
+  await page.getByRole("searchbox", { name: "Search captured artifacts" }).fill("evidence 1");
+  await status.filter({ hasText: "Showing 8 of 9" }).waitFor();
+  await page.evaluate(() => { fixture.explorerPageConflict = true; });
+  await more.evaluate((button) => button.scrollIntoView({ block: "nearest" }));
+  await status.filter({ hasText: "The captured library changed. Refresh Explorer to continue." }).waitFor();
+  assert.equal(await page.locator(".explorer-row").count(), 8);
+  assert.equal(await more.isVisible(), false);
+  assert.equal(await page.evaluate(() => fixture.requests.filter(({ type, page }) =>
+    type === "explore_artifacts" && page.offset !== 0).length), 1);
+
+  await page.evaluate(() => { fixture.explorerPageConflict = false; });
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await status.filter({ hasText: "Showing 8 of 9" }).waitFor();
+  await more.evaluate((button) => button.scrollIntoView({ block: "nearest" }));
+  await status.filter({ hasText: "Showing 9 of 9" }).waitFor();
+  assert.equal(await page.locator(".explorer-row").last().getAttribute("data-artifact-id"), "document:17");
+});
+
+test("The summary reader fills a narrow sidebar in both themes", async (t) => {
+  for (const colorScheme of ["light", "dark"]) {
+    const page = await browserFixture(t, "panel", "configured", {
+      colorScheme, viewport: { width: 288, height: 640 }, summary: explorerArtifact(1).summary,
+    });
+    if (!page) return;
+    await activate(page, "#page-summary-open");
+    const reader = page.getByRole("dialog", { name: "Saved fixture title" });
+    await reader.getByRole("heading", { name: "Key points" }).waitFor();
+    const dimensions = await reader.evaluate((element) => [element.offsetWidth, element.offsetHeight]);
+    assert.deepEqual(dimensions, [288, 640]);
+    await audit(t, page, `panel/summary-reader-${colorScheme}`);
+    await page.keyboard.press("Escape");
+    await reader.waitFor({ state: "detached" });
+    await focused(page, "#page-summary-open");
+  }
+});
+
 test("Explorer binds saved-summary opening to the library being browsed", async (t) => {
   const page = await browserFixture(t, "explorer");
   if (!page) return;
   await page.evaluate(() => { fixture.revision = "2"; });
   await page.locator("#explorer-open-summary").click();
-  await page.locator("#explorer-status").filter({ hasText: /changed|refresh/i }).waitFor();
-  const request = await page.evaluate(() => fixture.requests.find((entry) => entry.type === "open_summary"));
+  await page.getByRole("dialog").getByRole("status").filter({ hasText: /changed|refresh/i }).waitFor();
+  const request = await page.evaluate(() => fixture.requests.find((entry) => entry.type === "read_summary"));
   assert.equal(request.expected_revision, "1");
-  assert.equal(await page.evaluate(() => fixture.actions.includes("summary-open")), false);
+  assert.equal(await page.evaluate(() => fixture.actions.includes("summary-read")), false);
 });
 
 test("Explorer clears a filtered preview when newly saved metadata no longer matches", async (t) => {
@@ -199,7 +424,7 @@ for (const state of ["disconnected", "error"]) {
     const page = await browserFixture(t, "tasks", state);
     if (!page) return;
     for (const colorScheme of ["light", "dark", "light"]) {
-      await page.emulateMedia({ colorScheme });
+      await setFixtureTheme(page, colorScheme);
       // An implicit browser canvas is transparent to contrast checkers. The
       // product must paint an opaque, theme-aware background for its text.
       const background = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
@@ -284,6 +509,15 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }
     test(`sidebar zones stay fixed at ${viewport.width}×${viewport.height}, ${colorScheme}`, async (t) => {
       const page = await browserFixture(t, "panel", "configured", { colorScheme, viewport });
       if (!page) return;
+      await page.locator("#task-run:enabled").waitFor();
+      const [form, options, tasks, activity] = await Promise.all(
+        ["#task-form", "#task-options-open", "#task-open", "#activity-open"].map((selector) => page.locator(selector).boundingBox()),
+      );
+      assert.ok(form && options && tasks && activity);
+      assert.ok(Math.abs(options.y - tasks.y) <= 1 && Math.abs(tasks.y - activity.y) <= 1, "footer buttons share one row");
+      assert.ok(options.x + options.width <= tasks.x && tasks.x + tasks.width <= activity.x, "Tasks sits between Options and Activity");
+      const gap = tasks.y - (form.y + form.height);
+      assert.ok(gap >= 0 && gap <= 10, `unexpected gap below the composer: ${gap}px`);
       const before = await shellPositions(page);
       assert.equal(await page.locator("#task-options").isVisible(), false);
       assert.equal(await page.locator("#panel-activity").isVisible(), false);
@@ -389,7 +623,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }
       assert.equal(await recent.getByText("Release planning", { exact: true }).isVisible(), true);
       assert.equal(await recent.getByRole("button", { name: /^Open summary:/ }).isVisible(), true);
       assert.equal(await page.locator("#page-area").isVisible(), false);
-      assert.equal(await page.locator("#task-context").isVisible(), true, "Recent keeps the task's active-page context visible");
+      assert.equal(await page.locator("#task-open").isVisible(), true, "Tasks stays available on Recent");
       assertStableShell(before, await shellPositions(page));
       await assertFitsViewport(page);
       await audit(t, page, `panel/recent-metadata/${viewport.width}/${colorScheme}`);
@@ -415,6 +649,26 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }
   }
 }
 
+test("the 280px footer shows the Activity warning beside a running task count", async (t) => {
+  const page = await browserFixture(t, "panel", "configured", {
+    viewport: { width: 280, height: 640 },
+    runs: [task(1, "running")],
+    workerStatus: { overflow_count: 1 },
+  });
+  if (!page) return;
+  const taskButton = page.getByRole("button", { name: "Tasks · 1 running ↗", exact: true });
+  await taskButton.waitFor();
+  assert.equal(await taskButton.getAttribute("title"), "Tasks · 1 running ↗");
+  assert.equal((await taskButton.locator("#task-open-state").boundingBox()).width, 1);
+  const activity = page.locator('#activity-open[data-tone="warning"]');
+  await activity.waitFor();
+  const { clientWidth, scrollWidth } = await activity.evaluate((button) => ({
+    clientWidth: button.clientWidth, scrollWidth: button.scrollWidth,
+  }));
+  assert.ok(scrollWidth <= clientWidth, `the Activity warning needs ${scrollWidth}px and has ${clientWidth}px`);
+  await assertFitsViewport(page);
+});
+
 test("a seeded serious violation fails the same gate used for every state", async (t) => {
   const page = await browserFixture(t, "panel");
   if (!page) return;
@@ -426,4 +680,43 @@ test("a seeded serious violation fails the same gate used for every state", asyn
   const results = await new AxeBuilder({ page }).analyze();
   assert.ok(results.violations.some(({ id, nodes }) => id === "button-name" && nodes.some(({ target }) => target.includes("#seeded-unlabelled-button"))));
   assert.throws(() => assertAccessible(results));
+});
+
+test("Brauser defaults to dark and shares a saved theme across open views", async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await browser.newContext({ colorScheme: "light", serviceWorkers: "block" });
+  await routeFixturePages(t, context);
+
+  const errors = [];
+  t.after(() => assert.deepEqual(errors, []));
+  const pages = await Promise.all(["panel", "options", "explorer", "stash", "tasks"].map(async (pageName) => {
+    const page = await context.newPage();
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(installChrome, { pageName, state: "configured", runs: [], pageUrl: PAGE_URL });
+    await page.goto(`${ORIGIN}/${pageName}.html`);
+    return page;
+  }));
+  const [panel, settings] = pages;
+  await panel.setViewportSize({ width: 280, height: 660 });
+  const panelToggle = panel.getByRole("button", { name: "Dark mode", pressed: true });
+  assert.ok(await panelToggle.isVisible());
+  const toggleBounds = await panelToggle.boundingBox();
+  assert.ok(toggleBounds.x >= 0 && toggleBounds.x + toggleBounds.width <= 280);
+  const readScheme = (page) => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  assert.deepEqual(await Promise.all(pages.map(readScheme)), Array(pages.length).fill("dark"));
+
+  await activate(panel, panelToggle, "Space");
+  await Promise.all(pages.map((page) => page.waitForFunction(() =>
+    getComputedStyle(document.documentElement).colorScheme === "light")));
+  await panel.reload();
+  assert.equal(await readScheme(panel), "light");
+  await panel.emulateMedia({ colorScheme: "dark" });
+  assert.equal(await readScheme(panel), "light");
+  assert.equal(await panel.getByRole("button", { name: "Dark mode", pressed: false }).getAttribute("title"), "Switch to dark mode");
+
+  await activate(settings, settings.getByRole("button", { name: "Dark mode", pressed: false }));
+  await Promise.all(pages.map((page) => page.waitForFunction(() =>
+    getComputedStyle(document.documentElement).colorScheme === "dark")));
 });

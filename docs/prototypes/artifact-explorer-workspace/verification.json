@@ -1,0 +1,1303 @@
+{
+  "chrome": "158.0.8127.37",
+  "fixture": "21 fabricated artifacts across five tools",
+  "cases": {
+    "baseline-desktop-light": {
+      "viewport": [
+        1440,
+        900
+      ],
+      "horizontalOverflow": false,
+      "firstRowTop": 229,
+      "firstRowHeight": 92,
+      "firstRowWidth": 715,
+      "fullyVisible": 6,
+      "rowsRendered": 8,
+      "interactiveOverflow": [],
+      "viewportPreviewTitleY": 225,
+      "repeatedOverview": true
+    },
+    "baseline-desktop-dark": {
+      "viewport": [
+        1440,
+        900
+      ],
+      "horizontalOverflow": false,
+      "firstRowTop": 229,
+      "firstRowHeight": 92,
+      "firstRowWidth": 715,
+      "fullyVisible": 6,
+      "rowsRendered": 8,
+      "interactiveOverflow": [],
+      "viewportPreviewTitleY": 225,
+      "repeatedOverview": true
+    },
+    "baseline-narrow-light": {
+      "viewport": [
+        390,
+        800
+      ],
+      "horizontalOverflow": false,
+      "firstRowTop": 542,
+      "firstRowHeight": 111,
+      "firstRowWidth": 332,
+      "fullyVisible": 2,
+      "rowsRendered": 8,
+      "interactiveOverflow": [],
+      "viewportPreviewTitleY": 1160,
+      "repeatedOverview": true,
+      "rowActivationPreviewY": 1160,
+      "jumpPreviewY": 532
+    },
+    "desktop-light": {
+      "viewport": [
+        1440,
+        900
+      ],
+      "horizontalOverflow": false,
+      "firstRowTop": 243,
+      "firstRowHeight": 58,
+      "firstRowWidth": 1068,
+      "fullyVisible": 11,
+      "rowsRendered": 16,
+      "interactiveOverflow": [],
+      "drawer": [
+        544,
+        14,
+        560,
+        619
+      ],
+      "focusAndPositionRestored": true,
+      "sidebarReadAgreement": {
+        "open": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        },
+        "next": {
+          "title": "Network Handoff Matrix",
+          "position": "9 of 16 Results"
+        },
+        "previous": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        },
+        "relation": {
+          "title": "Sync Failure Recovery Checklist",
+          "position": "12 of 16 Results"
+        },
+        "relationBack": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        }
+      },
+      "sampleSourceEscapeRestored": true,
+      "selectedSourceJourney": {
+        "opener": "AUR-186",
+        "selectedSource": "PR-399",
+        "filteredRows": 7,
+        "exactListAndDraftRestored": true,
+        "pinControlRetained": true
+      },
+      "axe": {
+        "page": {
+          "violations": [],
+          "incomplete": []
+        },
+        "preview": {
+          "violations": [],
+          "incomplete": [
+            [
+              "color-contrast",
+              [
+                [
+                  ".preview-section:nth-child(1) > p"
+                ]
+              ]
+            ]
+          ]
+        },
+        "sampleSource": {
+          "violations": [],
+          "incomplete": []
+        }
+      },
+      "contrast": [
+        {
+          "foreground": "ink",
+          "background": "paper",
+          "ratio": 13.77,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "paper",
+          "ratio": 6.68,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "canvas",
+          "ratio": 6.05,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "panel",
+          "ratio": 5.57,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "well",
+          "ratio": 5.63,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "hover",
+          "ratio": 6.07,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "paper",
+          "ratio": 6.55,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "hover",
+          "ratio": 5.95,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "paper",
+          "ratio": 6.91,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "well",
+          "ratio": 5.82,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "focus-surface",
+          "ratio": 6.22,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "panel",
+          "ratio": 5.77,
+          "target": 3
+        },
+        {
+          "foreground": "focus",
+          "background": "canvas",
+          "ratio": 6.27,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "paper",
+          "ratio": 3.96,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "well",
+          "ratio": 3.33,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "canvas",
+          "ratio": 3.59,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "panel",
+          "ratio": 3.3,
+          "target": 3
+        }
+      ]
+    },
+    "desktop-dark": {
+      "viewport": [
+        1440,
+        900
+      ],
+      "horizontalOverflow": false,
+      "firstRowTop": 243,
+      "firstRowHeight": 58,
+      "firstRowWidth": 1068,
+      "fullyVisible": 11,
+      "rowsRendered": 16,
+      "interactiveOverflow": [],
+      "drawer": [
+        544,
+        14,
+        560,
+        619
+      ],
+      "focusAndPositionRestored": true,
+      "sidebarReadAgreement": {
+        "open": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        },
+        "next": {
+          "title": "Network Handoff Matrix",
+          "position": "9 of 16 Results"
+        },
+        "previous": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        },
+        "relation": {
+          "title": "Sync Failure Recovery Checklist",
+          "position": "12 of 16 Results"
+        },
+        "relationBack": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        }
+      },
+      "sampleSourceEscapeRestored": true,
+      "selectedSourceJourney": {
+        "opener": "AUR-186",
+        "selectedSource": "PR-399",
+        "filteredRows": 7,
+        "exactListAndDraftRestored": true,
+        "pinControlRetained": true
+      },
+      "axe": {
+        "page": {
+          "violations": [],
+          "incomplete": []
+        },
+        "preview": {
+          "violations": [],
+          "incomplete": [
+            [
+              "color-contrast",
+              [
+                [
+                  ".preview-section:nth-child(1) > p"
+                ]
+              ]
+            ]
+          ]
+        },
+        "sampleSource": {
+          "violations": [],
+          "incomplete": []
+        }
+      },
+      "contrast": [
+        {
+          "foreground": "ink",
+          "background": "paper",
+          "ratio": 10.89,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "paper",
+          "ratio": 6.76,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "canvas",
+          "ratio": 7.88,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "panel",
+          "ratio": 8.41,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "well",
+          "ratio": 8.3,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "hover",
+          "ratio": 5.77,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "paper",
+          "ratio": 7.24,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "hover",
+          "ratio": 6.19,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "paper",
+          "ratio": 7.86,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "well",
+          "ratio": 9.65,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "focus-surface",
+          "ratio": 6.05,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "panel",
+          "ratio": 9.77,
+          "target": 3
+        },
+        {
+          "foreground": "focus",
+          "background": "canvas",
+          "ratio": 9.17,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "paper",
+          "ratio": 3.48,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "well",
+          "ratio": 4.28,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "canvas",
+          "ratio": 4.06,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "panel",
+          "ratio": 4.33,
+          "target": 3
+        }
+      ]
+    },
+    "mid-dark": {
+      "viewport": [
+        800,
+        800
+      ],
+      "horizontalOverflow": false,
+      "firstRowTop": 243,
+      "firstRowHeight": 58,
+      "firstRowWidth": 745,
+      "fullyVisible": 9,
+      "rowsRendered": 16,
+      "interactiveOverflow": [],
+      "drawer": [
+        206,
+        14,
+        560,
+        610
+      ],
+      "focusAndPositionRestored": true,
+      "sidebarReadAgreement": {
+        "open": {
+          "title": "Lab Replay Discrepancy",
+          "position": "9 of 16 Results"
+        },
+        "next": {
+          "title": "Network Handoff Matrix",
+          "position": "10 of 16 Results"
+        },
+        "previous": {
+          "title": "Lab Replay Discrepancy",
+          "position": "9 of 16 Results"
+        }
+      },
+      "sampleSourceEscapeRestored": true,
+      "axe": {},
+      "contrast": [
+        {
+          "foreground": "ink",
+          "background": "paper",
+          "ratio": 10.89,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "paper",
+          "ratio": 6.76,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "canvas",
+          "ratio": 7.88,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "panel",
+          "ratio": 8.41,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "well",
+          "ratio": 8.3,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "hover",
+          "ratio": 5.77,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "paper",
+          "ratio": 7.24,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "hover",
+          "ratio": 6.19,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "paper",
+          "ratio": 7.86,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "well",
+          "ratio": 9.65,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "focus-surface",
+          "ratio": 6.05,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "panel",
+          "ratio": 9.77,
+          "target": 3
+        },
+        {
+          "foreground": "focus",
+          "background": "canvas",
+          "ratio": 9.17,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "paper",
+          "ratio": 3.48,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "well",
+          "ratio": 4.28,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "canvas",
+          "ratio": 4.06,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "panel",
+          "ratio": 4.33,
+          "target": 3
+        }
+      ]
+    },
+    "narrow-light": {
+      "viewport": [
+        390,
+        800
+      ],
+      "horizontalOverflow": false,
+      "firstRowTop": 294,
+      "firstRowHeight": 90,
+      "firstRowWidth": 345,
+      "fullyVisible": 5,
+      "rowsRendered": 16,
+      "interactiveOverflow": [],
+      "drawer": [
+        14,
+        14,
+        347,
+        709
+      ],
+      "focusAndPositionRestored": true,
+      "sidebarReadAgreement": {
+        "open": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        },
+        "next": {
+          "title": "Network Handoff Matrix",
+          "position": "9 of 16 Results"
+        },
+        "previous": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        },
+        "relation": {
+          "title": "Sync Failure Recovery Checklist",
+          "position": "12 of 16 Results"
+        },
+        "relationBack": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        }
+      },
+      "sampleSourceEscapeRestored": true,
+      "selectedSourceJourney": {
+        "opener": "AUR-186",
+        "selectedSource": "PR-399",
+        "filteredRows": 7,
+        "exactListAndDraftRestored": true,
+        "pinControlRetained": true
+      },
+      "axe": {
+        "page": {
+          "violations": [],
+          "incomplete": []
+        },
+        "preview": {
+          "violations": [],
+          "incomplete": [
+            [
+              "color-contrast",
+              [
+                [
+                  ".preview-section:nth-child(1) > p"
+                ],
+                [
+                  ".main-points > li:nth-child(1)"
+                ],
+                [
+                  ".main-points > li:nth-child(2)"
+                ],
+                [
+                  ".preview-section:nth-child(3) > p:nth-child(3)"
+                ]
+              ]
+            ]
+          ]
+        },
+        "sampleSource": {
+          "violations": [],
+          "incomplete": []
+        }
+      },
+      "contrast": [
+        {
+          "foreground": "ink",
+          "background": "paper",
+          "ratio": 13.77,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "paper",
+          "ratio": 6.68,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "canvas",
+          "ratio": 6.05,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "panel",
+          "ratio": 5.57,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "well",
+          "ratio": 5.63,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "hover",
+          "ratio": 6.07,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "paper",
+          "ratio": 6.55,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "hover",
+          "ratio": 5.95,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "paper",
+          "ratio": 6.91,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "well",
+          "ratio": 5.82,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "focus-surface",
+          "ratio": 6.22,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "panel",
+          "ratio": 5.77,
+          "target": 3
+        },
+        {
+          "foreground": "focus",
+          "background": "canvas",
+          "ratio": 6.27,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "paper",
+          "ratio": 3.96,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "well",
+          "ratio": 3.33,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "canvas",
+          "ratio": 3.59,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "panel",
+          "ratio": 3.3,
+          "target": 3
+        }
+      ]
+    },
+    "narrow-dark": {
+      "viewport": [
+        390,
+        800
+      ],
+      "horizontalOverflow": false,
+      "firstRowTop": 294,
+      "firstRowHeight": 90,
+      "firstRowWidth": 345,
+      "fullyVisible": 5,
+      "rowsRendered": 16,
+      "interactiveOverflow": [],
+      "drawer": [
+        14,
+        14,
+        347,
+        709
+      ],
+      "focusAndPositionRestored": true,
+      "sidebarReadAgreement": {
+        "open": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        },
+        "next": {
+          "title": "Network Handoff Matrix",
+          "position": "9 of 16 Results"
+        },
+        "previous": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        },
+        "relation": {
+          "title": "Sync Failure Recovery Checklist",
+          "position": "12 of 16 Results"
+        },
+        "relationBack": {
+          "title": "Lab Replay Discrepancy",
+          "position": "8 of 16 Results"
+        }
+      },
+      "sampleSourceEscapeRestored": true,
+      "selectedSourceJourney": {
+        "opener": "AUR-186",
+        "selectedSource": "PR-399",
+        "filteredRows": 7,
+        "exactListAndDraftRestored": true,
+        "pinControlRetained": true
+      },
+      "axe": {
+        "page": {
+          "violations": [],
+          "incomplete": []
+        },
+        "preview": {
+          "violations": [],
+          "incomplete": [
+            [
+              "color-contrast",
+              [
+                [
+                  ".preview-section:nth-child(1) > p"
+                ],
+                [
+                  ".main-points > li:nth-child(1)"
+                ],
+                [
+                  ".main-points > li:nth-child(2)"
+                ],
+                [
+                  ".preview-section:nth-child(3) > p:nth-child(3)"
+                ]
+              ]
+            ]
+          ]
+        },
+        "sampleSource": {
+          "violations": [],
+          "incomplete": []
+        }
+      },
+      "contrast": [
+        {
+          "foreground": "ink",
+          "background": "paper",
+          "ratio": 10.89,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "paper",
+          "ratio": 6.76,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "canvas",
+          "ratio": 7.88,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "panel",
+          "ratio": 8.41,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "well",
+          "ratio": 8.3,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "hover",
+          "ratio": 5.77,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "paper",
+          "ratio": 7.24,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "hover",
+          "ratio": 6.19,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "paper",
+          "ratio": 7.86,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "well",
+          "ratio": 9.65,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "focus-surface",
+          "ratio": 6.05,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "panel",
+          "ratio": 9.77,
+          "target": 3
+        },
+        {
+          "foreground": "focus",
+          "background": "canvas",
+          "ratio": 9.17,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "paper",
+          "ratio": 3.48,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "well",
+          "ratio": 4.28,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "canvas",
+          "ratio": 4.06,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "panel",
+          "ratio": 4.33,
+          "target": 3
+        }
+      ]
+    },
+    "reflow-light": {
+      "viewport": [
+        320,
+        640
+      ],
+      "horizontalOverflow": false,
+      "firstRowTop": 296,
+      "firstRowHeight": 90,
+      "firstRowWidth": 275,
+      "fullyVisible": 2,
+      "rowsRendered": 16,
+      "interactiveOverflow": [],
+      "drawer": [
+        14,
+        14,
+        277,
+        612
+      ],
+      "focusAndPositionRestored": true,
+      "sidebarReadAgreement": {
+        "open": {
+          "title": "Lab Replay Discrepancy",
+          "position": "9 of 16 Results"
+        },
+        "next": {
+          "title": "Network Handoff Matrix",
+          "position": "10 of 16 Results"
+        },
+        "previous": {
+          "title": "Lab Replay Discrepancy",
+          "position": "9 of 16 Results"
+        }
+      },
+      "sampleSourceEscapeRestored": true,
+      "axe": {},
+      "contrast": [
+        {
+          "foreground": "ink",
+          "background": "paper",
+          "ratio": 13.77,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "paper",
+          "ratio": 6.68,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "canvas",
+          "ratio": 6.05,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "panel",
+          "ratio": 5.57,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "well",
+          "ratio": 5.63,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "hover",
+          "ratio": 6.07,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "paper",
+          "ratio": 6.55,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "hover",
+          "ratio": 5.95,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "paper",
+          "ratio": 6.91,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "well",
+          "ratio": 5.82,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "focus-surface",
+          "ratio": 6.22,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "panel",
+          "ratio": 5.77,
+          "target": 3
+        },
+        {
+          "foreground": "focus",
+          "background": "canvas",
+          "ratio": 6.27,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "paper",
+          "ratio": 3.96,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "well",
+          "ratio": 3.33,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "canvas",
+          "ratio": 3.59,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "panel",
+          "ratio": 3.3,
+          "target": 3
+        }
+      ]
+    },
+    "reflow-dark": {
+      "viewport": [
+        240,
+        480
+      ],
+      "horizontalOverflow": false,
+      "firstRowTop": 369,
+      "firstRowHeight": 110,
+      "firstRowWidth": 203,
+      "fullyVisible": 1,
+      "rowsRendered": 16,
+      "interactiveOverflow": [],
+      "drawer": [
+        10,
+        14,
+        205,
+        452
+      ],
+      "focusAndPositionRestored": true,
+      "sidebarReadAgreement": {
+        "open": {
+          "title": "Lab Replay Discrepancy",
+          "position": "9 of 16 Results"
+        },
+        "next": {
+          "title": "Network Handoff Matrix",
+          "position": "10 of 16 Results"
+        },
+        "previous": {
+          "title": "Lab Replay Discrepancy",
+          "position": "9 of 16 Results"
+        }
+      },
+      "sampleSourceEscapeRestored": true,
+      "axe": {},
+      "contrast": [
+        {
+          "foreground": "ink",
+          "background": "paper",
+          "ratio": 10.89,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "paper",
+          "ratio": 6.76,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "canvas",
+          "ratio": 7.88,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "panel",
+          "ratio": 8.41,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "well",
+          "ratio": 8.3,
+          "target": 4.5
+        },
+        {
+          "foreground": "muted",
+          "background": "hover",
+          "ratio": 5.77,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "paper",
+          "ratio": 7.24,
+          "target": 4.5
+        },
+        {
+          "foreground": "warning",
+          "background": "hover",
+          "ratio": 6.19,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "paper",
+          "ratio": 7.86,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "well",
+          "ratio": 9.65,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "focus-surface",
+          "ratio": 6.05,
+          "target": 4.5
+        },
+        {
+          "foreground": "focus",
+          "background": "panel",
+          "ratio": 9.77,
+          "target": 3
+        },
+        {
+          "foreground": "focus",
+          "background": "canvas",
+          "ratio": 9.17,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "paper",
+          "ratio": 3.48,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "well",
+          "ratio": 4.28,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "canvas",
+          "ratio": 4.06,
+          "target": 3
+        },
+        {
+          "foreground": "control-edge",
+          "background": "panel",
+          "ratio": 4.33,
+          "target": 3
+        }
+      ]
+    },
+    "panelStress": {
+      "scrollTop": 96,
+      "stableFooter": true,
+      "pins": 3
+    },
+    "offlineFile": {
+      "offline": true,
+      "captureAvailable": false,
+      "rowCount": 16,
+      "sampleSourceTitle": "Offline Sync",
+      "requestsToHttpOrigins": 0,
+      "browserTabs": 1
+    },
+    "leanCompanion": {
+      "resumeLastViewed": true,
+      "simultaneousPins": 0,
+      "panelSummaryCopies": 0
+    }
+  },
+  "requests": [
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/explorer.html"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/explorer.css"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/explorer.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/build-update.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/native.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/diag.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/explorer-model.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/panel-look.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/summary-text.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/settings.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/brand.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/coordination.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/model.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/protocol-shape.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/adapter-templates.js"
+    },
+    {
+      "host": "brauser-a11y.invalid",
+      "file": "/focus-session.js"
+    },
+    {
+      "host": "explorer-prototype.test",
+      "file": "/index.html"
+    },
+    {
+      "host": "explorer-prototype.test",
+      "file": "/samples.js"
+    },
+    {
+      "host": "explorer-prototype.test",
+      "file": "/explorer.css"
+    },
+    {
+      "host": "explorer-prototype.test",
+      "file": "/explorer.js"
+    }
+  ],
+  "baseline": {
+    "revision": "004438b18a247f259260a2e9210e61a4055b9fe5",
+    "retained": true
+  }
+}

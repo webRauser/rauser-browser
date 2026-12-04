@@ -1,54 +1,30 @@
-/* Color values follow Orca Project Tracker's light and dark palette. */
+@import "./theme.css";
+
 :root {
-  color-scheme: light;
-  --canvas: #e4e9ee;
-  --surface: var(--canvas);
-  --raised: #e8edf2;
-  --well: #e0e5eb;
-  --text: #253544;
-  --muted: #455b6c;
-  --edge: #cbd3dc;
-  --edge-strong: #aebcc9;
-  --accent: #076f7d;
-  --selected: #f0f4f7;
-  --warning: #87570e;
-  --danger: #b03844;
-  --shine: #ffffffed;
-  --shade: #b5c1cde6;
-  --bevel-shine: #ffffff30;
-  --bevel-shade: #7084980a;
-  --well-shine: #fffffff2;
-  --well-shade: #afbdcce6;
-  --hover: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  --canvas: var(--brauser-canvas);
+  --surface: var(--brauser-surface);
+  --raised: var(--brauser-raised);
+  --well: var(--brauser-well);
+  --text: #e5eaef;
+  --muted: #c1cbd4;
+  --edge: var(--brauser-edge);
+  --edge-strong: var(--brauser-control-edge);
+  --accent: var(--brauser-accent-text);
+  --selected: var(--brauser-selection);
+  --warning: var(--brauser-warning);
+  --danger: var(--brauser-danger);
+  --hover: var(--brauser-hover);
   --control-edge: color-mix(in srgb, var(--edge-strong) 35%, var(--muted));
-  --lift: -5px -5px 11px var(--shine), 5px 5px 11px var(--shade);
-  --bevel: inset 1px 1px 0 var(--bevel-shine), inset -1px -1px 0 var(--bevel-shade);
-  --press: inset 3px 3px 7px var(--well-shade), inset -3px -3px 7px var(--well-shine);
+  --lift: var(--brauser-raised-shadow);
+  --bevel: var(--brauser-raised-control-shadow);
+  --press: var(--brauser-recessed-shadow);
   --radius: 16px;
   --control-radius: 9px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --canvas: #282f35;
-    --raised: #2c343b;
-    --well: #262d33;
-    --text: #e5eaef;
-    --muted: #c1cbd4;
-    --edge: #343e47;
-    --edge-strong: #53616e;
-    --accent: #7acbd4;
-    --selected: #37424b;
-    --warning: #e9b665;
-    --danger: #ee9298;
-    --shine: #414c5799;
-    --shade: #141a20dd;
-    --bevel-shine: #ffffff07;
-    --bevel-shade: #00000012;
-    --well-shine: #414c5799;
-    --well-shade: #13191ed9;
-  }
+:root[data-theme="light"] {
+  --text: #253544;
+  --muted: #455b6c;
 }
 
 * { box-sizing: border-box; }
@@ -78,7 +54,7 @@ button {
   min-block-size: 34px;
   padding: 5px 12px;
   border: 1px solid var(--control-edge);
-  border-radius: var(--control-radius);
+  border-radius: 999px;
   background: var(--raised);
   box-shadow: var(--bevel);
   color: var(--text);
@@ -88,14 +64,14 @@ button {
 }
 
 button:where(:hover):not(:disabled) { background: var(--hover); }
-button:active:not(:disabled) { box-shadow: var(--press); }
-button:disabled { cursor: default; opacity: .65; }
+button:active:not(:disabled) { background: var(--well); box-shadow: var(--brauser-recessed-control-shadow); }
+button:disabled { cursor: default; opacity: .65; box-shadow: none; }
 button[aria-disabled="true"] { cursor: wait; }
 
 a { color: var(--accent); overflow-wrap: anywhere; }
 
 :where(button, input, select, a, h2):focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--brauser-action);
   outline-offset: 2px;
 }
 
@@ -134,9 +110,9 @@ a { color: var(--accent); overflow-wrap: anywhere; }
   place-items: center;
   border: 1px solid var(--edge);
   border-radius: 11px;
-  background: var(--raised);
+  background: var(--brauser-action);
   box-shadow: var(--bevel);
-  color: var(--accent);
+  color: var(--brauser-on-action);
 }
 
 .explorer-mark::before {
@@ -166,12 +142,13 @@ a { color: var(--accent); overflow-wrap: anywhere; }
   border: 1px solid var(--control-edge);
   border-radius: var(--control-radius);
   background: var(--well);
-  box-shadow: var(--press);
+  box-shadow: var(--brauser-recessed-control-shadow);
   color: var(--text);
 }
 
 .explorer-search-wrap input {
   block-size: 38px;
+  border-radius: 999px;
   padding-inline: 35px 10px;
   font-size: 13px;
 }
@@ -222,7 +199,15 @@ input::placeholder { color: var(--muted); opacity: 1; }
   border-radius: 50%;
 }
 
-.explorer-status.problem { color: var(--danger); font-weight: 650; }
+.explorer-status.problem {
+  padding: 8px 10px;
+  border: 1px solid var(--danger);
+  border-radius: var(--control-radius);
+  background: var(--brauser-danger-well);
+  box-shadow: var(--brauser-recessed-control-shadow);
+  color: var(--danger);
+  font-weight: 650;
+}
 .explorer-status.problem::before { background: currentColor; }
 
 .explorer-layout {
@@ -284,7 +269,12 @@ input::placeholder { color: var(--muted); opacity: 1; }
   border: 1px solid var(--edge);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--lift), var(--bevel);
+  box-shadow: var(--lift);
+}
+
+.explorer-inspector {
+  background: var(--well);
+  box-shadow: var(--press);
 }
 
 .explorer-pane-header {
@@ -305,7 +295,7 @@ input::placeholder { color: var(--muted); opacity: 1; }
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--edge);
-  border-radius: var(--control-radius);
+  border-radius: 999px;
   background: var(--well);
   box-shadow: var(--press);
 }
@@ -314,17 +304,18 @@ input::placeholder { color: var(--muted); opacity: 1; }
   min-block-size: 27px;
   padding: 2px 8px;
   border-color: transparent;
-  border-radius: 6px;
+  border-radius: 999px;
   background: transparent;
   box-shadow: none;
   color: var(--muted);
 }
 
 .explorer-view button[aria-pressed="true"] {
-  border-color: var(--edge);
-  background: var(--raised);
+  border-color: var(--brauser-accent-border);
+  background: var(--selected);
   box-shadow: var(--bevel);
-  color: var(--text);
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .explorer-results-meta {
@@ -353,11 +344,13 @@ input::placeholder { color: var(--muted); opacity: 1; }
   list-style: none;
   border: 1px solid var(--edge);
   border-radius: 12px;
-  background: var(--well);
-  box-shadow: var(--press);
+  background: var(--surface);
 }
 
-.explorer-list > li + li { border-block-start: 1px solid var(--edge); }
+.explorer-list > li:not(:last-child) {
+  border-block-end: 1px solid var(--edge);
+  box-shadow: var(--brauser-groove);
+}
 
 .explorer-row {
   display: grid;
@@ -376,9 +369,9 @@ input::placeholder { color: var(--muted); opacity: 1; }
 
 .explorer-row[aria-pressed="true"] {
   position: relative;
-  border-color: var(--accent);
+  border-color: var(--brauser-accent-border);
   background: var(--selected);
-  box-shadow: var(--bevel);
+  box-shadow: inset 2px 0 var(--brauser-accent-border), var(--bevel);
 }
 
 .explorer-row:focus-visible { position: relative; z-index: 1; outline-offset: 0; }
@@ -457,6 +450,8 @@ input::placeholder { color: var(--muted); opacity: 1; }
 }
 
 .explorer-chip-high {
+  border-color: var(--brauser-warning-border);
+  background: var(--brauser-warning-surface);
   color: var(--warning);
   font-weight: 660;
 }
@@ -484,9 +479,9 @@ input::placeholder { color: var(--muted); opacity: 1; }
   align-items: center;
   min-block-size: 34px;
   padding: 5px 9px;
-  border: 1px solid var(--accent);
-  border-radius: var(--control-radius);
-  background: var(--selected);
+  border: 1px solid var(--brauser-accent-border);
+  border-radius: 999px;
+  background: var(--brauser-action-fill);
   box-shadow: var(--bevel);
   color: var(--accent);
   font-size: 12px;
@@ -494,15 +489,16 @@ input::placeholder { color: var(--muted); opacity: 1; }
   text-decoration: none;
 }
 
-.explorer-source-actions > a:hover { text-decoration: underline; }
+.explorer-source-actions > a:hover { background: var(--selected); text-decoration: underline; }
+.explorer-source-actions > a:active { background: var(--well); box-shadow: var(--brauser-recessed-control-shadow); }
 .explorer-source-actions > button { padding-inline: 9px; }
 
 .explorer-detail-context {
   padding: 10px 11px;
   border: 1px solid var(--edge);
   border-radius: 11px;
-  background: var(--well);
-  box-shadow: var(--press);
+  background: var(--surface);
+  box-shadow: var(--bevel);
 }
 
 .explorer-detail-context > * + * { margin-block-start: 5px; }
@@ -536,7 +532,7 @@ input::placeholder { color: var(--muted); opacity: 1; }
   list-style: none;
 }
 
-.explorer-connection {
+:is(.explorer-connection, .explorer-evidence-source) {
   display: grid;
   gap: 2px;
   inline-size: 100%;
@@ -550,7 +546,7 @@ input::placeholder { color: var(--muted); opacity: 1; }
 }
 
 .explorer-connections > li + li { border-block-start: 1px solid var(--edge); }
-.explorer-connection strong { font-size: 13px; }
+:is(.explorer-connection, .explorer-evidence-source) strong { font-size: 13px; overflow-wrap: anywhere; }
 .explorer-basis { color: var(--accent); font-size: 11px; font-weight: 700; }
 .explorer-explanation { color: var(--muted); font-size: 12px; }
 .explorer-connection.association .explorer-basis { color: var(--muted); }

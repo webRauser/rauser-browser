@@ -7,6 +7,7 @@ import { a11yBrowser } from "../../../scripts/a11y-browser.mjs";
 
 export const ORIGIN = "https://brauser-a11y.invalid";
 export const PAGE_URL = "https://acme.atlassian.net/browse/WORK-42";
+const THEME_KEY = "brauser_theme";
 
 export function task(n, state = "succeeded") {
   const at = new Date(Date.now() - n * 60_000).toISOString();
@@ -116,6 +117,7 @@ export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Wor
           type: "artifact_result", recognized: fixture.artifact !== null, artifact: fixture.artifact, summary: fixture.summary,
           ...(fixture.outboundLinks === undefined ? {} : { outbound_links: fixture.outboundLinks }),
         };
+      case "list_stash": return { type: "stash_listed", items: [], next: null };
       case "explore_artifacts": {
         if (request.expected_revision !== fixture.revision || (request.page.offset && fixture.explorerPageConflict)) {
           return { type: "error", code: "conflict", message: "Explorer changed; reload results." };
@@ -159,17 +161,25 @@ export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Wor
           .map((artifact) => ({ artifact, basis: "same_category", direction: "associated", transition: null, last_seen: null }));
         return { type: "artifact_context_result", item, connections: [...recorded, ...associated], truncated: false };
       }
-      case "open_summary":
+      case "read_summary":
         if (request.expected_revision !== undefined && request.expected_revision !== fixture.revision) {
           return { type: "error", code: "conflict", message: "Settings changed; refresh Explorer." };
         }
-        fixture.actions.push("summary-open");
-        return { type: "summary_opened", relative_path: request.summary_path ?? "summaries/fixture.summary.md" };
+        fixture.actions.push("summary-read");
+        return {
+          type: "summary_read", source_url: request.url + "?source=original", title: "Saved fixture title",
+          body: '> A saved overview.\n\n## Key points\n\n- **Verified** &amp; ready.\n\n' +
+            '![Remote image](https://outside.example/image.png)\n\n' +
+            '<img src="https://outside.example/raw.png">\n\n' +
+            '[Reference](https://outside.example/reference) [Unsafe](javascript:example) [Local](../fixture.md)',
+        };
       case "load_note": return {
         type: "note_loaded", exists: false, revision: "", title: "", body: "",
         key: { kind: "url", value: request.url }, older_notes: [],
       };
-      case "save_note": return { type: "note_saved", revision: "saved", key: request.expected_key, outcome: "created", relative_path: "notes/fixture.md" };
+      case "save_note": return fixture.noteSaveError
+        ? { type: "error", code: "conflict", message: "Fixture note changed." }
+        : { type: "note_saved", revision: "saved", key: request.expected_key, outcome: "created", relative_path: "notes/fixture.md" };
       case "get_site_restore": return { type: "site_restore_loaded", origin: request.origin, revision: fixture.revision, adapters: { format: 1, artifacts: [] } };
       case "check_capture_site": return { type: "capture_site_checked", revision: fixture.revision };
       case "get_agent_env": return { type: "agent_env_listed", names: [], problem: null };
@@ -337,7 +347,6 @@ export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Wor
     windows: { getCurrent: async () => ({ id: 1 }) },
     sidePanel: { open: async () => { fixture.actions.push("side-panel"); } },
     scripting: { executeScript: async (injection) => {
-      if (injection.func?.name === "pageHasSelection") return [{ frameId: 0, result: false }];
       if (injection.args?.[1] === true) return [{ frameId: 0, result: { current: "/browse/{key}", links: [] } }];
       if (injection.files) return [{ frameId: 0 }];
       return [{ frameId: 0, result: { title: "Work item", content: "Fixture article. ".repeat(40), selection: null, truncated: false, readable: true, href: pageUrl } }];
@@ -363,7 +372,9 @@ export async function routeFixturePages(t, context, fixturePage) {
       await route.fulfill({ status: 204 });
       return;
     }
-    if (url.origin !== ORIGIN || !/^\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(html|js|css)$/.test(url.pathname)) {
+    const extensionAsset = /^\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(html|js|css)$/.test(url.pathname) ||
+      url.pathname === "/vendor/markdown-it.js";
+    if (url.origin !== ORIGIN || !extensionAsset) {
       blocked.push(url.href);
       await route.abort();
       return;
@@ -374,12 +385,27 @@ export async function routeFixturePages(t, context, fixturePage) {
   });
 }
 
+export async function seedFixtureTheme(context, colorScheme) {
+  await context.addInitScript(({ origin, key, theme }) => {
+    if (location.origin === origin && localStorage.getItem(key) === null) localStorage.setItem(key, theme);
+  }, { origin: ORIGIN, key: THEME_KEY, theme: colorScheme });
+}
+
+export async function setFixtureTheme(page, colorScheme) {
+  await page.evaluate(({ key, theme }) => {
+    localStorage.setItem(key, theme);
+    // Browsers deliver storage events to other views, so notify this fixture too.
+    window.dispatchEvent(new StorageEvent("storage", { key, storageArea: localStorage }));
+  }, { key: THEME_KEY, theme: colorScheme });
+}
+
 export async function browserFixture(t, pageName, state = "configured", options = {}) {
   const browser = await a11yBrowser(t);
   if (!browser) return null;
   t.after(() => browser.close());
   const context = await browser.newContext({ colorScheme: options.colorScheme ?? "light", viewport: options.viewport ?? { width: pageName === "panel" ? 420 : 1100, height: 1000 }, serviceWorkers: "block" });
   await routeFixturePages(t, context);
+  await seedFixtureTheme(context, options.colorScheme ?? "light");
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const errors = [];
