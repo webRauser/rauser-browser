@@ -1,0 +1,3 @@
+## 2026-11-24 — Bind preview to a saved summary generation
+
+Give the selected Explorer preview a stable host-owned binding to the saved answer and a visible unavailable state when the binding cannot be proved. A valid restamped retry preserves the file's first answer time and moves the log timestamp, so a reader that requires equal timestamps omits valid points. Decide the compatible durable format in the summary writer and Explorer detail path, then verify restamped, superseded and legacy saves while preserving ownership and revision checks. [Artifact Explorer review](../history/2026-11-24-artifact-explorer-review.md)
