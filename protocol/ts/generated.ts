@@ -988,6 +988,7 @@ export interface ArtifactResult {
   recognized: boolean;
   artifact: ArtifactView | null;
   summary: SummaryView | null;
+  summary_unavailable?: boolean;
   outbound_links?: OutboundLinksView;
   linked_from?: LinkedFromView;
 }

@@ -704,7 +704,7 @@ disabled until those agree.
 
 **Mode.** Many tools reveal a mode in the URL: Google Docs `/edit` versus `/view` or `/preview`, Confluence's edit paths, and GitHub's `/files` review tab. An adapter maps these URLs to `view`, `edit`, or `review`. The record states what the URL showed: "opened in edit mode" is recorded, but "edited" is not claimed. Google Docs, for example, serves `/edit` to many view-only readers.
 
-**Why I'm here.** The artifact card has an optional one-line note. It is appended to the log as its own event, and the latest one is shown. It is separate from the page note (§5.3). Most people will skip it, but when they do write one it is often the most useful entry in the log. While this page's origin has a pending local removal, both Save and its handler refuse and point to settings to complete the removal; another origin's pending removal does not block this page.
+**Historical context.** The sidebar no longer accepts artifact context entries. The host suppresses the old `record_why` request. Existing `why` events remain readable through the index and can still contribute to historical identity recovery.
 
 **Recent and worklog.** Every tool being adapted already has its own "recently viewed" list. What Brauser adds is one list across all of them, and that has to be visible in M1.5a, not only on the artifact card of a page the user is already on:
 
@@ -1262,12 +1262,14 @@ The page card explains whether the current page matches the site's rules, and Ac
 “N pending” takes precedence in amber when capture delivery is stuck.
 Build identifiers live under Activity → Build information.
 
-The page card shows the artifact type's glyph (or a site initial), title, URL and artifact verdict.
-Recognized artifacts add type/mode chips, short activity measures, container context and the **Why I'm here** field, saved on Enter (outside IME composition) or **Save**.
-Page actions retain **Capture Site**, recurring-page review and the existing validation-task link; removal and page-pattern preview live under **Site options**.
-The single **Summarize & log** button reads **Save Page** for an unrecognized page; after a summary exists it becomes **Summarize again** in the Summary card head.
-This page also contains the saved summary with classification and reading coverage, the autosaved note, recovery and preserved-note controls, and closed Recorded navigation/Page patterns disclosures.
+The fixed-height page card shows the title, a type glyph, and the current page actions.
+A saved summary adds a **Summarized** button that opens the saved summary in Brauser, the one-sentence overview, document type, category, importance, and reading coverage. Hovering over the button shows the save time.
+The overview and classification come from the saved summary event. Older entries without an overview display their saved classification. Long overviews stay within four lines and are available in full on hover and in the saved summary. If a history refresh fails, the card keeps its saved overview for the same page and home and shows the error in the same space. The card still reflects current recognition rules when the host can determine them.
+For recognized pages the card shows recorded focus time and opens when available. Saving a summary adds no activity.
+**Summarize & log** reads **Save Page** for an unrecognized page and becomes the **Summarize again** icon when a summary is saved. **Stash** and **Capture Site** share the same reserved action row.
+The note starts at the same position when switching between supported and unsupported pages. Capture reviews and task feedback appear below the note. Capture status, recurring-page review, removal, and page-pattern preview live under **Site options**. Container context and mode appear in **Recorded navigation**.
 Arrived via shows attributed navigation days, and Links to and Linked from describe inspected page contents (§5.5).
+Related-page search remains unbuilt (§5.5).
 
 When a Brauser Settings, Artifact Explorer, Stash, or Tasks tab is active, This page shows a directory of those four pages in place of the page card and empty note editor.
 Any pending note recovery remains accessible below the directory.
@@ -1436,12 +1438,11 @@ A status-only refresh keeps a focused link in the retained list.
 │ B  Brauser                 Capture on   ⚙  │
 │ [ This page              | Recent        ] │  fixed navigation
 ├────────────────────────────────────────────┤
-│ Type glyph · Current page title            │
-│ Address · type / activity                  │
-│ Why I'm here                         Save │
-│ Capture Site / validation task            │
-│                                            │  This page and Recent
-│ Summary · classification · reading scope   │  scroll independently
+│ Type glyph · Page title       ✓ Summarized │
+│ One-sentence overview                      │
+│ Document type · Category · Importance      │
+│ Focus time · Opens           Reading scope │  This page and Recent
+│ ↻    [ Stash ]          [ Capture Site ]   │  scroll independently
 │ My note                            Saved  │
 │ ┌────────────────────────────────────────┐ │
 │ │ Your notes…                            │ │
@@ -1474,12 +1475,25 @@ Each run card shows the page title, the state with its elapsed time, the streame
 | Failed | "Failed: <reason>" | Copy (the stream, or the reason); Open in Codex or Copy resume command when available; Retry save when available; Dismiss |
 | Canceled | "Canceled" | Dismiss; Open in Codex or Copy resume command when available |
 
-**Saved summaries (as built, PR 4; card layout 2026-11-02).** On the This page view, a **Summary** card heads the view and shows the page's saved summary: its overview as prose with type, category and importance chips, or "<type> · <category> · <importance> importance" for older records without an overview, and the summary's time ("09:14" today, "Mon 09:14" this week, else the date) with **Open summary**, whether or not an adapter recognizes the page; it comes from `get_artifact`'s `summary` (§6.2), is hidden for a page with none, and goes as soon as the panel follows another tab, so a line never shows for the wrong page. A recognized artifact whose history holds only summaries reads "No activity measured yet" instead of zero focus over zero days. A finished card whose run wrote a file adds **Open summary** (a failed save that wrote the file before the daily log refused or failed its event included, whether or not it offers Retry save), and a succeeded one, once one `get_artifact` call for the run's page answers, the same saved-summary line; a card that sees its run succeed also refreshes the page's own Summary line, since a summary event does not move the worker's delivery count; a failed call is retried once a poll interval later, and if that fails too only the line is left out. A summarized Recent row adds its overview when available, separate type/category/importance chips, explicit reading coverage and its own **Open summary**, named for its row ("Open summary: <title>") and placed beside the row's link, not inside it. The page and Recent **Open summary** buttons are disabled while the host is unreachable; the run card's is disabled only while one of the card's actions is running. Each sends `open_summary` with the page URL and the shown summary's own `summary_path` (the run's, for a card), so it opens the file that line, row, or run names even after the URL comes to resolve to another record (an adapter added or removed, or `strip_params` changed); the host opens only a file that is its own record's summary at that record's summary name. Each reports a failure as "Could not open the summary: …" where it was clicked; the agent's fields are set with `textContent` only.
+**Saved summaries.** The fixed-height page card shows the saved overview, classification and reading coverage for the current web page.
+Older summaries without an overview display their classification as text.
+The **Summarized** button opens the saved summary in Brauser’s reader and shows the save time on hover.
+These details come from the saved event projected by `get_artifact` (§6.2) and clear as soon as the panel follows another page.
+A recognized artifact with only summary history still reports “No activity measured yet”.
 
+A finished run card adds **Open summary** whenever the run wrote a saved file, including when the activity log failed afterward.
+A succeeded run loads the summary projection and refreshes the page card because writing a summary does not move the worker’s delivery count.
+If the lookup fails, it tries once more after a poll interval and omits the summary line if that attempt also fails.
+A summarized Recent row shows the overview when available and gives **Open summary** a separate, row-specific button.
 
-**Saved reading scope.** This page adds the same agent-reported reading label
-as the run card beside its saved-summary chips, including when there is no
-overview. Recent appends that label to its summary line. The host projects
+The page card, Recent and run cards all use the shared `read_summary` reader, independent of whether an adapter recognizes the page.
+The reader asks the host for the summary at the URL and saved path shown in the card or row, and the host checks ownership before returning the file.
+The page and Recent controls are disabled while the host is unreachable.
+The run card disables its summary action while another card action is running.
+Saved metadata is rendered as text.
+
+**Saved reading scope.** This page shows the agent-reported reading label next to
+the recorded activity, including when there is no overview. Recent appends that label to its summary line. The host projects
 `SummaryView.read_scope` only from the optional typed `read_scope` in the
 summary log event, written from the validated answer by the service; it never
 infers coverage from the overview, capture truncation or a mutable summary
@@ -1544,10 +1558,10 @@ Each state changes one area rather than the layout:
 | State | Panel |
 |---|---|
 | Not set up | The setup warning replaces the tabs; the page controls are disabled and the task bar's hint says "Choose a home folder in settings to run tasks." with **Open settings**; the strip reads "Off". |
-| Capture paused | The setup warning stays hidden, since a paused setup is complete; the strip reads "○ Capture off" and the status line reads "Capture is paused. Resume it in settings." The host records nothing while paused, including "Why I'm here", so the artifact card's Save is disabled with a hint pointing to **Resume capture** (while a local pause still waits for the host, to **Pause capture**, which finishes it, only when that control is available; if the host is unreachable the hint explains that and asks to reopen the panel); a typed draft stays in the field. Settings shows **Resume capture** only while paused; from protocol v6 it saves capture back on with no Chrome grant request or native confirmation. |
+| Capture paused | The capture strip reads "Capture off", and **Site options** explains how to resume. Settings shows **Resume capture** while paused and saves capture back on with no Chrome grant request or native confirmation. |
 | Native host unavailable | A banner under the header with the fix; everything below is disabled. |
 | Newer build on disk (2026-11-02) | A banner, "Brauser was updated", while the extension build on disk differs from the one Chrome is running: `chrome.runtime.getManifest().version_name`, which `extension/build.mjs` fills with the build ID, against an uncached fetch of the extension's own `manifest.json` (`extension/build-update.ts`). This happens after `scripts/dev/deploy-live` until the extension is reloaded; a packaged install reads back the manifest it runs, so it never shows. The panel checks at startup, when it is shown again, and on every status poll. **Reload Brauser** flushes the note and calls `chrome.runtime.reload()`, which closes the panel, only when nothing could be lost: an edit that did not save, a save that conflicted on that click (the edit goes to the copy-out box, so the user sees it before reloading; once its local recovery copy is kept, the next click reloads and the copy returns after the reload), or a copy-out whose local recovery copy could not be written (`NoteEditor.recoveryAtRisk`) each keep the panel and say why. Nothing else changes. |
-| Origin not enabled | Notes, `/log`, and summaries still work. The page actions show **Save Page** and **Capture Site** directly below "Not an artifact", without a no-rules explanation, duplicate review button or introductory helper text. On an Atlassian Cloud (Jira and Confluence), SharePoint/OneDrive, GitHub or Miro origin it opens the starter review, where an Atlassian site offers Jira issues and Confluence pages as separate checkboxes, both chosen; on any other HTTP(S) origin it drafts rules with the structural drafter and shows the plain-language review inline (§5.1), with no Chrome prompt or native dialog. Without a home folder, or while config needs repair, the button is disabled with a pointer to settings. **As built (2026-10-28, `brwr-f45`):** a structural review, including the recurring-pages hint's, shows **Improve with AI**. Without a ready harness it is disabled, with the same setup hint Summarize & log shows. Once clicked, the review shows the run's progress (state, the agent's streamed text as text only, and Cancel), then re-renders as "Improved with AI (<harness>), checked by Brauser" with **Use basic draft**, or keeps the basic draft and says in one line why the AI draft was not used. |
+| Origin not enabled | Notes, `/log`, and summaries still work. The page actions show **Save Page** and **Capture Site** in the page card action row, without a no-rules explanation, duplicate review button or introductory helper text. On an Atlassian Cloud (Jira and Confluence), SharePoint/OneDrive, GitHub or Miro origin it opens the starter review, where an Atlassian site offers Jira issues and Confluence pages as separate checkboxes, both chosen; on any other HTTP(S) origin it drafts rules with the structural drafter and shows the plain-language review inline (§5.1), with no Chrome prompt or native dialog. Without a home folder, or while config needs repair, the button is disabled with a pointer to settings. **As built (2026-10-28, `brwr-f45`):** a structural review, including the recurring-pages hint's, shows **Improve with AI**. Without a ready harness it is disabled, with the same setup hint Summarize & log shows. Once clicked, the review shows the run's progress (state, the agent's streamed text as text only, and Cancel), then re-renders as "Improved with AI (<harness>), checked by Brauser" with **Use basic draft**, or keeps the basic draft and says in one line why the AI draft was not used. |
 | Site access withdrawn in Chrome | One banner, "Brauser needs site access — re-enable in Chrome", with a button that opens Brauser's extension settings; shown only on HTTP(S) tabs. The note editor returns once access does. |
 | Enabled origin, page not an artifact | No artifact card; the chip reads `○ Not an artifact`. The capture explanation says what the origin captures ("`<host>` captures `<types>`[ for `<accounts>`]; this page isn't one of them."), and for a near-miss offers **Review rule** (a current starter rule) or **Edit rules** (a query identifier on an uncovered route), each opening the settings review in a new tab. When the current page has no matching route and the worker's sample holds a shape with no matching route, with a route word visited at least three times, the site-capture area says "Looks like you have recurring pages on `<host>`." and offers **Draft rules for these pages**, which drafts from the sample and adds adapters only. A route that matches but is outside the configured account scope is an existing site format, not a reason to draft new rules. Otherwise the area appears only on a configured starter origin, saying its rules are managed in settings. |
 | No agent set up | **Summarize & log** is disabled with the tooltip "Set up a summary harness in settings first."; the task bar stays visible, runs nothing, and its hint says "Set up an agent (Codex or Claude Code) in settings to run tasks." with **Open settings**; no run cards are restored, and the panel does not call `list_runs`. Later milestones add the chip `✦ AI not set up` and slash commands that need no agent. |
