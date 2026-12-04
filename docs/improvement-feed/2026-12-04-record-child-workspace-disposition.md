@@ -1,0 +1,3 @@
+## 2026-12-04 — Record child workspace disposition at lane closeout
+
+Change: Record whether each child workspace still contains unpublished commits, uncommitted changes, or review artifacts. Link the delivered pull request or review, and record where any material worth keeping was backed up before recommending retirement. Why: Finished features can leave inactive workspaces that still hold useful prototypes and review evidence. A handoff that records what the checkout contains makes cleanup safer and easier to resume. Where: `docs/agents/lane-brief-template.md` and `docs/agents/contributing.md`.
