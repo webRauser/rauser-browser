@@ -731,6 +731,8 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
     case "artifact_result":
       return typeof value.recognized === "boolean" &&
         (value.artifact === null || isArtifact(value.artifact)) && hasSummary(value) &&
+        (!Object.hasOwn(value, "summary_unavailable") ||
+          (typeof value.summary_unavailable === "boolean" && (!value.summary_unavailable || value.summary === null))) &&
         isOptionalLinkedFrom(value, value.recognized === true ? value.artifact : null);
     case "artifact_list_result":
       return (!Object.hasOwn(value, "page") || isRecentPage(value.page)) &&

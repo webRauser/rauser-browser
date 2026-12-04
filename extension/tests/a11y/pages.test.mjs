@@ -504,6 +504,24 @@ async function assertFitsViewport(page, popover = null) {
   }
 }
 
+test("the importance chip stays legible alongside long summary labels at 320 pixels", async (t) => {
+  const page = await browserFixture(t, "panel", "configured", {
+    viewport: { width: 320, height: 640 },
+    summary: {
+      summarized_at: new Date().toISOString(),
+      document_type: "D".repeat(64), category: "C".repeat(64), importance: "medium",
+      summary_path: "summaries/evidence.summary.md", harness: "codex",
+      overview: "Saved validation evidence.",
+    },
+  });
+  if (!page) return;
+  const importance = page.locator("#page-summary-chips").getByText("Medium", { exact: true });
+  await importance.waitFor();
+  assert.equal(await importance.evaluate((chip) => chip.scrollWidth <= chip.clientWidth), true,
+    "importance text fits inside its chip");
+  await assertFitsViewport(page);
+});
+
 for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }]) {
   for (const colorScheme of ["light", "dark"]) {
     test(`sidebar zones stay fixed at ${viewport.width}×${viewport.height}, ${colorScheme}`, async (t) => {

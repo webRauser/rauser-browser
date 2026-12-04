@@ -3318,6 +3318,7 @@ fn get_artifact(value: brauser_protocol::GetArtifactRequest, config: &mut Config
                 recognized: false,
                 artifact: None,
                 summary: None,
+                summary_unavailable: None,
                 outbound_links: None,
                 linked_from: None,
             });
@@ -3329,18 +3330,19 @@ fn get_artifact(value: brauser_protocol::GetArtifactRequest, config: &mut Config
         );
     };
     let Some(matched) = matched else {
-        // An unrecognized page is not an artifact, but a summary may still
-        // describe it (spec §7.2). Looking one up is best-effort: when the
-        // index or log catch-up fails the page is simply unrecognized, as
-        // it was before summaries, rather than an error on every tab.
-        let (summary, outbound_links) =
-            unrecognized_page_detail(config, storage, &value.url, &canonical).unwrap_or_default();
+        // Recognition is known even if the index or log catch-up makes the
+        // saved summary unreadable. Keep the unrecognized verdict and let the
+        // panel distinguish an unavailable lookup from an empty history.
+        let detail = unrecognized_page_detail(config, storage, &value.url, &canonical);
+        let summary_unavailable = detail.is_none().then_some(true);
+        let (summary, outbound_links) = detail.unwrap_or_default();
         return Response::ArtifactResult(ArtifactResult {
             protocol_version: PROTOCOL_VERSION,
             request_id: value.request_id,
             recognized: false,
             artifact: None,
             summary,
+            summary_unavailable,
             outbound_links,
             linked_from: None,
         });
@@ -3441,6 +3443,7 @@ fn get_artifact(value: brauser_protocol::GetArtifactRequest, config: &mut Config
         recognized: true,
         artifact: Some(artifact),
         summary,
+        summary_unavailable: None,
         outbound_links,
         linked_from: Some(linked_from),
     })
@@ -3681,8 +3684,8 @@ pub(crate) fn summary_artifact(
 /// The latest summary of a page no live adapter recognizes, under the
 /// artifact the finisher logs it to: a recorded contract's artifact (a
 /// removed adapter's page) when its type is known, else the page's
-/// `web.page` identity ([`summary_artifact`] decides both). Any
-/// failure, including a contract this host cannot read, means no summary.
+/// `web.page` identity ([`summary_artifact`] decides both). Returns
+/// `None` when identity or history could not be read.
 fn unrecognized_page_detail(
     config: &ConfigStore,
     storage: &brauser_protocol::StorageConfig,
@@ -8678,6 +8681,7 @@ id = "work:{host}/{id}"
                 incoming_trails: arrived_via.clone(),
             }),
             summary: artifact.summary.clone(),
+            summary_unavailable: None,
             outbound_links: Some(brauser_protocol::OutboundLinksView {
                 collection: scan.clone(),
                 snapshot: Some(brauser_protocol::OutboundLinkSnapshotView {
@@ -8845,23 +8849,38 @@ id = "work:{host}/{id}"
         assert_eq!((result.artifact, result.summary), (None, None));
     }
 
-    /// A summary is extra information on an unrecognized page: when the
-    /// artifact history cannot be read, the page is still plainly
-    /// unrecognized rather than an error on every ordinary tab.
     #[test]
-    fn get_artifact_on_an_unrecognized_page_stays_quiet_when_history_is_unavailable() {
+    fn get_artifact_distinguishes_unavailable_summary_history_on_an_unrecognized_page() {
         let folder = tempfile::tempdir().unwrap();
         let notes = folder.path().join("notes");
         std::fs::create_dir(&notes).unwrap();
         let mut config = configured_store(&notes);
-        // A file where the log folder belongs: catch-up cannot complete.
-        std::fs::write(notes.join("logs"), b"not a folder").unwrap();
-        let storage = config.snapshot().storage.clone().unwrap();
-        let index = open_index(&config, &storage, &config.cache_dir().unwrap()).unwrap();
-        assert!(index.summary_for("web:https://example.com/spec").is_err());
-        let result = artifact_result(&mut config, "https://example.com/spec");
+        let url = "https://example.com/spec";
+        let event = record_page_summary(
+            &config,
+            url,
+            crate::vault::url_record_key(url).unwrap(),
+            crate::summary::WEB_PAGE_TYPE,
+        );
+        let result = artifact_result(&mut config, url);
+        assert_eq!(result.summary, Some(expected_summary(&event)));
+        assert_eq!(result.summary_unavailable, None);
+
+        // Keep the saved history but make its configured location unreadable.
+        let logs = notes.join("logs");
+        let saved_logs = notes.join("saved-logs");
+        std::fs::rename(&logs, &saved_logs).unwrap();
+        std::fs::write(&logs, b"not a folder").unwrap();
+        let result = artifact_result(&mut config, url);
         assert!(!result.recognized);
         assert_eq!((result.artifact, result.summary), (None, None));
+        assert_eq!(result.summary_unavailable, Some(true));
+
+        std::fs::remove_file(&logs).unwrap();
+        std::fs::rename(saved_logs, logs).unwrap();
+        let result = artifact_result(&mut config, url);
+        assert_eq!(result.summary, Some(expected_summary(&event)));
+        assert_eq!(result.summary_unavailable, None);
     }
 
     /// A page whose adapter was removed keeps the summary logged under its

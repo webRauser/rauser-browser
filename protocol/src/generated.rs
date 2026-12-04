@@ -1368,6 +1368,8 @@ pub struct ArtifactResult {
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub summary: Option<SummaryView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_unavailable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outbound_links: Option<OutboundLinksView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_from: Option<LinkedFromView>,

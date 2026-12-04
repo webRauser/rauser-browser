@@ -880,13 +880,17 @@ function artifactPage() {
 }
 
 const artifactRefresher = new ArtifactRefresher(
-  (page) => session.host.call({
-    type: "get_artifact",
-    protocol_version: PROTOCOL_VERSION,
-    request_id: newRequestId(),
-    url: page.url,
-    title: page.title,
-  }, "artifact_result"),
+  async (page) => {
+    const response = await session.host.call({
+      type: "get_artifact",
+      protocol_version: PROTOCOL_VERSION,
+      request_id: newRequestId(),
+      url: page.url,
+      title: page.title,
+    }, "artifact_result");
+    if (response.summary_unavailable) throw new Error("saved summary history could not be read");
+    return response;
+  },
   artifactPage,
   (page, response) => {
     renderPageSummary(response.summary, page.url);

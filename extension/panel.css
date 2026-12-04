@@ -470,6 +470,8 @@ body.panel-page {
 .panel-page .page-classification { display: flex; align-items: center; min-width: 0; }
 .panel-page #page-summary-chips { flex-wrap: nowrap; min-width: 0; gap: 4px; }
 .panel-page #page-summary-chips .tag { padding-inline: 5px; }
+/* Preserve the importance label when the type and category need ellipses. */
+.panel-page #page-summary-chips .tag:last-child { flex-shrink: 0; }
 .panel-page #page-summary-chips:not(:empty) + #artifact-card { display: none; }
 .panel-page #artifact-card { min-width: 0; }
 .panel-page .page-metadata { display: flex; justify-content: space-between; gap: 6px; align-items: center; }

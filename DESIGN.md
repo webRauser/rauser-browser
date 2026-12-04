@@ -1263,7 +1263,7 @@ The page card explains whether the current page matches the site's rules, and Ac
 Build identifiers live under Activity → Build information.
 
 The fixed-height page card shows the title, a type glyph, and the current page actions.
-A saved summary adds a **Summarized** button that opens the saved file, the one-sentence overview, document type, category, importance, and reading coverage. Hovering over the button shows the save time.
+A saved summary adds a **Summarized** button that opens the saved summary in Brauser, the one-sentence overview, document type, category, importance, and reading coverage. Hovering over the button shows the save time.
 The overview and classification come from the saved summary event. Older entries without an overview display their saved classification. Long overviews stay within four lines and are available in full on hover and in the saved summary. If refreshing the current page fails, the card keeps its saved overview and shows the error in the same space.
 For recognized pages the card shows recorded focus time and opens when available. Saving a summary adds no activity.
 **Summarize & log** reads **Save Page** for an unrecognized page and becomes the **Summarize again** icon when a summary is saved. **Stash** and **Capture Site** share the same reserved action row.
@@ -1475,12 +1475,25 @@ Each run card shows the page title, the state with its elapsed time, the streame
 | Failed | "Failed: <reason>" | Copy (the stream, or the reason); Open in Codex or Copy resume command when available; Retry save when available; Dismiss |
 | Canceled | "Canceled" | Dismiss; Open in Codex or Copy resume command when available |
 
-**Saved summaries (as built, PR 4; card layout 2026-11-02).** On the This page view, a **Summary** card heads the view and shows the page's saved summary: its overview as prose with type, category and importance chips, or "<type> · <category> · <importance> importance" for older records without an overview, and the summary's time ("09:14" today, "Mon 09:14" this week, else the date) with **Open summary**, whether or not an adapter recognizes the page; it comes from `get_artifact`'s `summary` (§6.2), is hidden for a page with none, and goes as soon as the panel follows another tab, so a line never shows for the wrong page. A recognized artifact whose history holds only summaries reads "No activity measured yet" instead of zero focus over zero days. A finished card whose run wrote a file adds **Open summary** (a failed save that wrote the file before the daily log refused or failed its event included, whether or not it offers Retry save), and a succeeded one, once one `get_artifact` call for the run's page answers, the same saved-summary line; a card that sees its run succeed also refreshes the page's own Summary line, since a summary event does not move the worker's delivery count; a failed call is retried once a poll interval later, and if that fails too only the line is left out. A summarized Recent row adds its overview when available, separate type/category/importance chips, explicit reading coverage and its own **Open summary**, named for its row ("Open summary: <title>") and placed beside the row's link, not inside it. The page and Recent **Open summary** buttons are disabled while the host is unreachable; the run card's is disabled only while one of the card's actions is running. Each sends `open_summary` with the page URL and the shown summary's own `summary_path` (the run's, for a card), so it opens the file that line, row, or run names even after the URL comes to resolve to another record (an adapter added or removed, or `strip_params` changed); the host opens only a file that is its own record's summary at that record's summary name. Each reports a failure as "Could not open the summary: …" where it was clicked; the agent's fields are set with `textContent` only.
+**Saved summaries.** The fixed-height page card shows the saved overview, classification and reading coverage for the current web page.
+Older summaries without an overview display their classification as text.
+The **Summarized** button opens the saved summary in Brauser’s reader and shows the save time on hover.
+These details come from the saved event projected by `get_artifact` (§6.2) and clear as soon as the panel follows another page.
+A recognized artifact with only summary history still reports “No activity measured yet”.
 
+A finished run card adds **Open summary** whenever the run wrote a saved file, including when the activity log failed afterward.
+A succeeded run loads the summary projection and refreshes the page card because writing a summary does not move the worker’s delivery count.
+If the lookup fails, it tries once more after a poll interval and omits the summary line if that attempt also fails.
+A summarized Recent row shows the overview when available and gives **Open summary** a separate, row-specific button.
 
-**Saved reading scope.** This page adds the same agent-reported reading label
-as the run card beside its saved-summary chips, including when there is no
-overview. Recent appends that label to its summary line. The host projects
+The page card, Recent and run cards all use the shared `read_summary` reader, independent of whether an adapter recognizes the page.
+The reader asks the host for the summary at the URL and saved path shown in the card or row, and the host checks ownership before returning the file.
+The page and Recent controls are disabled while the host is unreachable.
+The run card disables its summary action while another card action is running.
+Saved metadata is rendered as text.
+
+**Saved reading scope.** This page shows the agent-reported reading label next to
+the recorded activity, including when there is no overview. Recent appends that label to its summary line. The host projects
 `SummaryView.read_scope` only from the optional typed `read_scope` in the
 summary log event, written from the validated answer by the service; it never
 infers coverage from the overview, capture truncation or a mutable summary

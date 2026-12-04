@@ -137,6 +137,38 @@ test("an unrecognized page with a summary shows its line and opens it", async ()
   await until(() => /Could not read the summary. not a summary/.test(document.body.textContent), "the open failure");
 });
 
+test("an unavailable history refresh retains the saved summary on an unrecognized page", async () => {
+  let summary = { ...SUMMARY, overview: "Saved scheduling decision." };
+  let historyUnavailable = false;
+  const page = await install({
+    tab: { id: 1, url: ARTICLE_URL, title: "Article" },
+    intercept: (request) => {
+      if (request.type !== "get_artifact") return opensSummary(request);
+      return {
+        type: "artifact_result", recognized: false, artifact: null,
+        summary: historyUnavailable ? null : summary,
+        ...(historyUnavailable ? { summary_unavailable: true } : {}),
+      };
+    },
+  });
+  await until(() => !page.el("page-summary-open").hidden, "the saved summary");
+  historyUnavailable = true;
+  page.followLink(ARTICLE_URL, "Article retitled");
+  await until(() => page.el("artifact-status").dataset.state === "unavailable", "the history lookup failure");
+  assert.equal(page.el("page-summary-text").textContent, summary.overview);
+  assert.equal(page.el("page-summary-open").hidden, false);
+  page.el("page-summary-open").click();
+  await until(() => page.sent("read_summary").length === 1, "the retained summary opens");
+  assert.equal(page.sent("read_summary")[0].summary_path, SUMMARY.summary_path);
+  await until(() => document.body.textContent.includes("Saved details."), "the retained summary body");
+
+  historyUnavailable = false;
+  summary = { ...SUMMARY, overview: "Updated scheduling decision." };
+  page.titleChanged("Article retitled");
+  await until(() => page.el("page-summary-text").textContent === summary.overview, "the recovered summary history");
+  assert.equal(page.el("artifact-status").dataset.state, "available");
+});
+
 test("a recognized page shows its adapter artifact's summary", async () => {
   // An adapter artifact with a summary and no measured activity yet.
   const summaryOnly = {
