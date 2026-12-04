@@ -168,9 +168,10 @@ Version 7 also carries summary outputs (open access PR 4), all additive:
 answer. Each is described below.
 
 Version 8 optionally sets `ArtifactResult.summary_unavailable` to true when
-the host cannot read an unrecognized page's summary history. A reader can
-keep any cached summary for the same page and report that refresh as
-unavailable. The field is absent when the lookup succeeds.
+the host cannot read an unrecognized page's summary history. The recognition
+verdict still applies. A reader can keep any cached summary for the same
+page and configured home and report that refresh as unavailable. The field
+is absent when the lookup succeeds.
 
 Downgrading after adding repositories is unsupported: older hosts reject
 `within` in the adapter config and in adapter history.

@@ -21,6 +21,10 @@ const SUMMARY = {
   summary_path: "summaries/2026-10-27 Spec.md", harness: "codex",
 };
 
+const HISTORY_UNAVAILABLE = {
+  type: "artifact_result", recognized: false, artifact: null, summary: null, summary_unavailable: true,
+};
+
 const opensSummary = (request) => request.type === "read_summary"
   ? { type: "summary_read", source_url: request.url, title: "Saved title", body: "## Summary\n\nSaved details." }
   : null;
@@ -144,11 +148,8 @@ test("an unavailable history refresh retains the saved summary on an unrecognize
     tab: { id: 1, url: ARTICLE_URL, title: "Article" },
     intercept: (request) => {
       if (request.type !== "get_artifact") return opensSummary(request);
-      return {
-        type: "artifact_result", recognized: false, artifact: null,
-        summary: historyUnavailable ? null : summary,
-        ...(historyUnavailable ? { summary_unavailable: true } : {}),
-      };
+      return historyUnavailable ? HISTORY_UNAVAILABLE
+        : { type: "artifact_result", recognized: false, artifact: null, summary };
     },
   });
   await until(() => !page.el("page-summary-open").hidden, "the saved summary");
@@ -167,6 +168,47 @@ test("an unavailable history refresh retains the saved summary on an unrecognize
   page.titleChanged("Article retitled");
   await until(() => page.el("page-summary-text").textContent === summary.overview, "the recovered summary history");
   assert.equal(page.el("artifact-status").dataset.state, "available");
+});
+
+test("unavailable history in another home clears the prior summary and artifact", async () => {
+  const page = await install({
+    tab: { id: 1, url: ARTICLE_URL, title: "Article" },
+    intercept(request, state) {
+      if (request.type !== "get_artifact") return opensSummary(request);
+      return state.revision === "1" ? { ...recognized(artifact("doc:a", "Article")), summary: SUMMARY }
+        : HISTORY_UNAVAILABLE;
+    },
+  });
+  await until(() => !page.el("page-summary-open").hidden && !page.el("artifact-details").hidden, "the initial home");
+  page.state.config.storage = { ...page.state.config.storage, root: "/other-home" };
+  page.state.revision = "2";
+  page.policyChanged();
+  const blockedDuringReload = page.el("page-summary-open").disabled;
+  page.el("page-summary-open").click();
+  await until(() => page.el("artifact-status").dataset.state === "unavailable", "the new home lookup");
+  assert.equal(page.el("page-summary-open").hidden, true);
+  assert.equal(page.el("page-summary-text").textContent, "");
+  assert.equal(page.el("artifact-details").hidden, true);
+  assert.equal(blockedDuringReload, true);
+  assert.equal(page.sent("read_summary").length, 0);
+});
+
+test("adapter removal clears recognized activity even while summary history is unavailable", async () => {
+  const page = await install({
+    tab: { id: 1, url: ARTICLE_URL, title: "Article" },
+    intercept(request, state) {
+      if (request.type !== "get_artifact") return opensSummary(request);
+      return state.revision === "1" ? { ...recognized(artifact("doc:a", "Article")), summary: SUMMARY }
+        : HISTORY_UNAVAILABLE;
+    },
+  });
+  await until(() => !page.el("page-summary-open").hidden && !page.el("artifact-details").hidden, "the recognized summary");
+  page.state.revision = "2";
+  page.policyChanged();
+  await until(() => page.el("artifact-status").dataset.state === "unavailable", "the unrecognized verdict");
+  assert.equal(page.el("artifact-details").hidden, true);
+  assert.equal(page.el("artifact-measures-short").textContent, "");
+  assert.equal(page.el("page-summary-open").hidden, false);
 });
 
 test("a recognized page shows its adapter artifact's summary", async () => {

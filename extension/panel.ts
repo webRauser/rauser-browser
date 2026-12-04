@@ -414,6 +414,7 @@ let checkedTabRefreshSeq = 0;
 let followedTabId: number | null = null;
 let currentPage: { url: string; title: string; tabId: number | undefined } | null = null;
 let currentArtifact: ArtifactView | null = null;
+let artifactHomeRoot: string | null = null;
 // Observe session changes here rather than in individual status readers:
 // Pause, Discard and Dismiss can see a delivery before the next poll does.
 let artifactHostConnected = false;
@@ -586,7 +587,7 @@ function renderPageGlyph(): void {
 
 function openPageSummary(): void {
   const url = summaryPageUrl;
-  if (url === null || currentPage?.url !== url) return;
+  if (policyReloadPending || url === null || currentPage?.url !== url) return;
   void openSummaryReader(session.host, {
     url, path: summaryPagePath, title: currentArtifact?.title ?? currentPage.title, revision: session.revision,
   });
@@ -863,7 +864,7 @@ function renderArtifact(artifact: ArtifactView | null, pageUrl: string | null): 
 /** Keep a same-page result through a transient lookup or host failure. */
 function showArtifactUnavailable(page: { url: string }, reason: string): void {
   if (summaryPageUrl !== page.url) renderPageSummary(null, null);
-  if (artifactPageUrl !== page.url) renderArtifact(null, null);
+  if (artifactPageUrl !== null && artifactPageUrl !== page.url) renderArtifact(null, null);
   artifactStatus.dataset.state = "unavailable";
   artifactStatus.title = artifactStatus.textContent = `Page details unavailable: ${reason}`;
   renderIncoming();
@@ -880,19 +881,20 @@ function artifactPage() {
 }
 
 const artifactRefresher = new ArtifactRefresher(
-  async (page) => {
-    const response = await session.host.call({
-      type: "get_artifact",
-      protocol_version: PROTOCOL_VERSION,
-      request_id: newRequestId(),
-      url: page.url,
-      title: page.title,
-    }, "artifact_result");
-    if (response.summary_unavailable) throw new Error("saved summary history could not be read");
-    return response;
-  },
+  (page) => session.host.call({
+    type: "get_artifact",
+    protocol_version: PROTOCOL_VERSION,
+    request_id: newRequestId(),
+    url: page.url,
+    title: page.title,
+  }, "artifact_result"),
   artifactPage,
   (page, response) => {
+    if (response.summary_unavailable) {
+      renderArtifact(response.artifact, page.url);
+      showArtifactUnavailable(page, "saved summary history could not be read");
+      return false;
+    }
     renderPageSummary(response.summary, page.url);
     renderArtifact(response.artifact, page.url);
     renderOutboundLinks(response.outbound_links, response.recognized || response.summary !== null);
@@ -1235,7 +1237,7 @@ function updateControls(): void {
     repairing || summarizing || currentPage?.tabId === undefined;
   renderTaskBar();
   renderManagementStatus();
-  pageSummaryOpen.disabled = !connected;
+  pageSummaryOpen.disabled = !connected || policyReloadPending;
   for (const open of recentOpenButtons) open.disabled = !connected;
 }
 
@@ -1320,6 +1322,12 @@ function render(): void {
     closeSummaryReader();
     lastOutboundPublication = null;
     invalidateArtifactLookup();
+    const homeRoot = session.config?.storage?.root ?? null;
+    if (homeRoot !== artifactHomeRoot) {
+      artifactHomeRoot = homeRoot;
+      renderPageSummary(null, null);
+      renderArtifact(null, null);
+    }
   }
   if (storageChanged || (!connected && artifactHostConnected)) {
     worklogStorage = storage;
