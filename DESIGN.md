@@ -1150,6 +1150,7 @@ Local search and previews need no AI harness or network access.
 
 **Optional search API.** In **Settings → Knowledge base search**, enter a search API URL and choose **Test and connect**.
 The host reads the same-origin `/openapi.json`, binds the exact search operation, and validates one representative result before saving the connection.
+Discovery resolves static OpenAPI server base paths against that description and matches the full entered endpoint before making the test search.
 Setup supports credential-free GET searches and documented JSON POST searches with a single query string input.
 **Allow POST search** authorizes the test for the exact URL already entered. Editing the URL clears that choice.
 The versioned mapping stores the endpoint and method, the query field, and the recognized result list, title, excerpt, and source link fields.

@@ -128,6 +128,53 @@ fn a_title_only_test_can_later_show_optional_excerpts_and_links() {
         Some("https://docs.example.test/item")
     );
     assert_eq!(hits[1].url, None);
+    let preferred =
+        Mapping::discover(&json!({"matches": [{"label": "First", "snippet": "Preview"}]})).unwrap();
+    let (hits, _) = preferred
+        .hits(&json!({"matches": [{"label": "Later", "snippet": "  ", "excerpt": "Use this"}]}))
+        .unwrap();
+    assert_eq!(hits[0].snippet, "Use this");
+}
+
+#[test]
+fn discovery_resolves_relative_server_base_paths_and_level_overrides() {
+    let mut spec = post_spec();
+    spec["servers"] = json!([{"url": "/api/v1"}]);
+    assert_eq!(
+        Binding::discover(&spec, endpoint(URL).unwrap()),
+        Err(UNSUPPORTED)
+    );
+    let scoped = endpoint("http://127.0.0.1:3000/api/v1/search").unwrap();
+    assert_eq!(
+        Binding::discover(&spec, scoped.clone()).unwrap().url,
+        scoped.as_str()
+    );
+    spec["paths"]["/search"]["servers"] = json!([{"url": "/alternate"}]);
+    assert_eq!(Binding::discover(&spec, scoped), Err(UNSUPPORTED));
+    spec["paths"]["/search"]["post"]["servers"] = json!([{"url": "https://another.example.test"}]);
+    assert_eq!(
+        Binding::discover(&spec, endpoint(URL).unwrap()),
+        Err(UNSUPPORTED)
+    );
+}
+
+#[test]
+fn get_chooses_the_search_parameter_independently_of_requiredness() {
+    let mut spec = json!({"openapi": "3.0.3", "paths": {"/search": {"get": {"parameters": [
+        {"name": "q", "in": "query", "schema": {"type": "string"}},
+        {"name": "language", "in": "query", "required": true, "schema": {"type": "string"}}
+    ] } } } });
+    let target = endpoint(URL).unwrap();
+    assert_eq!(Binding::discover(&spec, target.clone()), Err(UNSUPPORTED));
+    spec["paths"]["/search"]["get"]["parameters"][1]["required"] = json!(false);
+    assert_eq!(
+        Binding::discover(&spec, target.clone())
+            .unwrap()
+            .query_field,
+        "q"
+    );
+    spec["paths"]["/search"]["get"]["parameters"][1]["name"] = json!("search");
+    assert_eq!(Binding::discover(&spec, target), Err(UNSUPPORTED));
 }
 
 #[test]

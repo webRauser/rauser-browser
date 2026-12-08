@@ -16,6 +16,7 @@ use url::Url;
 use super::{AUTH_REQUIRED, Failure, Method, Result, is_loopback};
 
 const RESPONSE_BYTES: u64 = 1024 * 1024;
+const API_DESCRIPTION_MEDIA: &str = "application/vnd.oai.openapi+json";
 const CONNECTION_ERROR: Failure = Failure(
     ErrorCode::ServiceUnavailable,
     "Could not reach the search API. Check the URL and try again.",
@@ -34,6 +35,8 @@ const RESPONSE_ERROR: Failure = Failure(
 );
 
 pub(super) fn json(url: &Url, method: Method, body: Option<Value>) -> Result<Value> {
+    let description =
+        method == Method::Get && url.path() == "/openapi.json" && url.query().is_none();
     let config = ureq::Agent::config_builder()
         .tls_config(
             TlsConfig::builder()
@@ -57,7 +60,14 @@ pub(super) fn json(url: &Url, method: Method, body: Option<Value>) -> Result<Val
     let mut response = match method {
         Method::Get => agent
             .get(url.as_str())
-            .header("Accept", "application/json")
+            .header(
+                "Accept",
+                if description {
+                    "application/json, application/vnd.oai.openapi+json"
+                } else {
+                    "application/json"
+                },
+            )
             .call(),
         Method::Post => {
             let bytes =
@@ -73,7 +83,6 @@ pub(super) fn json(url: &Url, method: Method, body: Option<Value>) -> Result<Val
         ureq::Error::Timeout(_) => TIMEOUT,
         _ => CONNECTION_ERROR,
     })?;
-    let description = url.path() == "/openapi.json" && url.query().is_none();
     if matches!(response.status().as_u16(), 401 | 403) {
         return Err(AUTH_REQUIRED);
     }
@@ -89,7 +98,11 @@ pub(super) fn json(url: &Url, method: Method, body: Option<Value>) -> Result<Val
         .get("Content-Type")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
-        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"));
+        .is_some_and(|media| {
+            let media = media.trim();
+            media.eq_ignore_ascii_case("application/json")
+                || description && media.eq_ignore_ascii_case(API_DESCRIPTION_MEDIA)
+        });
     if !is_json {
         return Err(if description {
             DESCRIPTION_ERROR

@@ -307,10 +307,9 @@ impl Binding {
         {
             return Err(UNSUPPORTED);
         }
-        let path = spec["paths"].get(url.path()).ok_or(UNSUPPORTED)?;
         let mut requires_auth = false;
         for (method, key) in [(Method::Get, "get"), (Method::Post, "post")] {
-            let Some(operation) = path.get(key) else {
+            let Some((path, operation)) = matching_operation(spec, &url, key) else {
                 continue;
             };
             if method == Method::Post
@@ -375,6 +374,61 @@ impl Binding {
     }
 }
 
+fn matching_operation<'a>(
+    spec: &'a Value,
+    endpoint: &Url,
+    method: &str,
+) -> Option<(&'a Value, &'a Value)> {
+    let description = endpoint.join("/openapi.json").ok()?;
+    let mut matching = spec["paths"]
+        .as_object()?
+        .iter()
+        .filter_map(|(route, path)| {
+            if !route.starts_with('/') || route.contains(['{', '}', '?', '#']) {
+                return None;
+            }
+            let operation = path.get(method)?;
+            let servers = operation
+                .get("servers")
+                .or_else(|| path.get("servers"))
+                .or_else(|| spec.get("servers"));
+            let matches = match servers {
+                None => route == endpoint.path(),
+                Some(value) => {
+                    let list = value.as_array()?;
+                    if list.is_empty() {
+                        route == endpoint.path()
+                    } else {
+                        list.len() <= 32
+                            && list.iter().any(|server| {
+                                let Some(base) = server["url"]
+                                    .as_str()
+                                    .filter(|url| !url.contains(['{', '}']))
+                                else {
+                                    return false;
+                                };
+                                let Ok(base) = description.join(base) else {
+                                    return false;
+                                };
+                                base.origin() == endpoint.origin()
+                                    && base.username().is_empty()
+                                    && base.password().is_none()
+                                    && base.query().is_none()
+                                    && base.fragment().is_none()
+                                    && endpoint
+                                        .path()
+                                        .strip_prefix(base.path().trim_end_matches('/'))
+                                        == Some(route)
+                            })
+                    }
+                }
+            };
+            matches.then_some((path, operation))
+        });
+    let found = matching.next()?;
+    matching.next().is_none().then_some(found)
+}
+
 fn local_ref<'a>(spec: &'a Value, mut value: &'a Value) -> Option<&'a Value> {
     for _ in 0..8 {
         let Some(reference) = value.get("$ref") else {
@@ -416,32 +470,37 @@ fn parameters<'a>(
 
 fn get_binding<'a>(spec: &'a Value, path: &'a Value, operation: &'a Value) -> Option<&'a str> {
     let parameters = parameters(spec, path, operation)?;
-    let required: Vec<_> = parameters
+    let mut matches = parameters
         .iter()
         .copied()
-        .filter(|value| value["required"] == true)
-        .collect();
-    let candidate = match required.as_slice() {
-        [] => {
-            let mut matches = parameters.iter().copied().filter(|value| {
-                ["q", "query", "search", "term"]
-                    .iter()
-                    .any(|name| value["name"] == *name)
-            });
-            let candidate = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
-            candidate
-        }
-        [candidate] => candidate,
-        _ => return None,
-    };
+        .filter(|value| value["in"] == "query" && value["name"].as_str().is_some_and(query_name));
+    let candidate = matches.next()?;
+    if matches.next().is_some()
+        || parameters
+            .iter()
+            .any(|value| value["required"] == true && !std::ptr::eq(*value, candidate))
+    {
+        return None;
+    }
     let schema = local_ref(spec, candidate.get("schema")?)?;
-    if candidate["in"] != "query" || schema["type"] != "string" {
+    if schema["type"] != "string" {
         return None;
     }
     candidate["name"].as_str()
+}
+
+fn query_name(name: &str) -> bool {
+    [
+        "q",
+        "query",
+        "search",
+        "term",
+        "text",
+        "keywords",
+        "search_term",
+    ]
+    .iter()
+    .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
 fn post_binding<'a>(spec: &'a Value, path: &'a Value, operation: &'a Value) -> Option<&'a str> {
@@ -457,6 +516,10 @@ fn post_binding<'a>(spec: &'a Value, path: &'a Value, operation: &'a Value) -> O
         return None;
     };
     let name = only.as_str()?;
+    let properties = schema["properties"].as_object()?;
+    if !query_name(name) && properties.len() > 1 {
+        return None;
+    }
     let candidate = local_ref(spec, schema["properties"].get(name)?)?;
     (candidate["type"] == "string").then_some(name)
 }
@@ -542,8 +605,12 @@ impl Mapping {
                     .as_deref()
                     .into_iter()
                     .chain(SNIPPET_FIELDS)
-                    .find_map(|key| row[key].as_str())
-                    .map(|value| plain_line(value, 800))
+                    .find_map(|key| {
+                        row[key]
+                            .as_str()
+                            .map(|value| plain_line(value, 800))
+                            .filter(|value| !value.is_empty())
+                    })
                     .unwrap_or_default();
                 let url = self
                     .url
