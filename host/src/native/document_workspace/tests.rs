@@ -10,7 +10,11 @@ use crate::vault::{selected_root_identity, url_record_key};
 const URL: &str = "https://library.example.test/record";
 
 fn selected(home: &Path, knowledge: Option<&Path>) -> ConfigStore {
-    let mut config = ConfigStore::for_test(home.join("config.toml"));
+    selected_at(home.join("config.toml"), home, knowledge)
+}
+
+fn selected_at(config_path: PathBuf, home: &Path, knowledge: Option<&Path>) -> ConfigStore {
+    let mut config = ConfigStore::for_test(config_path);
     let snapshot = brauser_protocol::ConfigSnapshot {
         storage: Some(StorageConfig {
             root: home.to_string_lossy().into_owned(),
@@ -172,10 +176,54 @@ fn replaced_knowledge_base_leaves_owned_summaries_available() {
         matches!(read(&workspace, &mut config, &first.scan_id, hit.id),
         Response::Error(error) if error.code == ErrorCode::Conflict)
     );
+    let summary = first
+        .items
+        .iter()
+        .find(|hit| hit.kind == Kind::Summary)
+        .unwrap();
+    assert!(
+        matches!(read(&workspace, &mut config, &first.scan_id, summary.id),
+        Response::WorkspaceDocument(doc) if doc.source_url.as_deref() == Some(URL))
+    );
     let next = batch(&mut workspace, &mut config, "Aurora", None);
     assert!(next.knowledge_unavailable);
     assert!(next.items.iter().all(|hit| hit.kind == Kind::Summary));
     assert_eq!(next.items.len(), 1);
+}
+
+#[test]
+fn replacement_home_cannot_expose_managed_folders_as_knowledge_documents() {
+    let fixture = tempfile::tempdir().unwrap();
+    let kb = fixture.path().join("kb");
+    let home = kb.join("brauser");
+    fs::create_dir_all(&home).unwrap();
+    let mut config = selected_at(fixture.path().join("config.toml"), &home, Some(&kb));
+    fs::rename(&home, fixture.path().join("former-home")).unwrap();
+    for name in [SUMMARIES_DIR, ARTIFACTS_DIR, LOGS_DIR, LATER_DIR] {
+        fs::create_dir_all(home.join(name)).unwrap();
+        fs::write(
+            home.join(name).join("generated.md"),
+            "Aurora generated content",
+        )
+        .unwrap();
+    }
+    fs::write(kb.join("decision.md"), "Aurora user decision").unwrap();
+    let first = batch(&mut Workspace::default(), &mut config, "Aurora", None);
+    assert!(first.summaries_unavailable);
+    assert!(!first.knowledge_unavailable);
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0].path, "decision.md");
+}
+
+#[test]
+fn unicode_literal_search_shows_the_occurrence_in_a_long_paragraph() {
+    let text = format!("{} ΚΟΣΜΟΣ is the matching word.", "début ".repeat(80));
+    let path = Path::new("topic.md");
+    let doc = document(Kind::Knowledge, path, text.as_bytes()).unwrap();
+    let sigma = CaseMapper::new().fold_string("ς");
+    let snippet = doc.match_query(path, &sigma).unwrap();
+    assert!(snippet.contains("ΚΟΣΜΟΣ"));
+    assert!(snippet.chars().count() <= 200);
 }
 
 #[cfg(unix)]

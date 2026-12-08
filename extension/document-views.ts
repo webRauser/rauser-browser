@@ -1,5 +1,5 @@
 const viewPrefix = "document-view:";
-const viewId = /^[a-f0-9]{64}$/;
+const viewId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function isControl(character: string): boolean {
   const code = character.charCodeAt(0);
   return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029;
@@ -19,10 +19,15 @@ function cleanQuery(input: string): string {
 export async function saveDocumentView(input: string): Promise<DocumentView> {
   const query = cleanQuery(input);
   if (!query) throw new Error("Enter a search phrase of up to 256 characters.");
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(query.toLowerCase()));
-  const id = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  await chrome.storage.local.set({ [viewPrefix + id]: query });
-  return { id, query };
+  const save = async (): Promise<DocumentView> => {
+    const existing = (await listDocumentViews()).find((view) => view.query.toLowerCase() === query.toLowerCase());
+    if (existing) return existing;
+    const id = crypto.randomUUID();
+    await chrome.storage.local.set({ [viewPrefix + id]: query });
+    return { id, query };
+  };
+  // Multiple sidebars share this storage and serialize the find-or-create.
+  return navigator.locks?.request ? navigator.locks.request("brauser-document-views", save) : save();
 }
 
 export async function listDocumentViews(): Promise<DocumentView[]> {

@@ -10,6 +10,7 @@ use brauser_protocol::{
     WorkspaceDocument,
 };
 use cap_std::fs::{Dir, ReadDir};
+use icu_casemap::CaseMapper;
 use sha2::{Digest, Sha256};
 
 use super::error;
@@ -53,17 +54,17 @@ impl Workspace {
                 "Enter 1–256 characters to search.",
             );
         }
-        let query = query.to_lowercase();
-        let Ok(_lock) = config.lock_current() else {
-            return unavailable(id);
-        };
-        if config.refresh().is_err() || config.config_issue().is_some() {
+        let query = CaseMapper::new().fold_string(query).into_owned();
+        if !refresh_config(config) {
             return unavailable(id);
         }
         let roots = Roots::open(config);
         if let Some(cursor) = request.scan_id {
             if !self.0.as_ref().is_some_and(|scan| {
-                scan.id == cursor && scan.query == query && scan.current(config, &roots)
+                scan.id == cursor
+                    && scan.resumable
+                    && scan.query == query
+                    && scan.current(config, &roots)
             }) {
                 return stale(id);
             }
@@ -73,7 +74,20 @@ impl Workspace {
         let Some(scan) = &mut self.0 else {
             return stale(id);
         };
-        Response::DocumentWorkspaceBatch(scan.page(id, &roots))
+
+        // Files on slow or synchronized volumes must not hold up capture or
+        // settings changes. Check the authority again before disclosing bytes.
+        let accepted = scan.locations.len();
+        let batch = scan.page(id, &roots);
+        if !refresh_config(config)
+            || !scan.current(config, &Roots::open(config))
+            || !revision_matches(config, &scan.revision)
+        {
+            scan.locations.truncate(accepted);
+            scan.resumable = false;
+            return stale(id);
+        }
+        Response::DocumentWorkspaceBatch(batch)
     }
 
     pub(super) fn read(
@@ -92,20 +106,19 @@ impl Workspace {
                 "This document belongs to a different search.",
             );
         };
-        let Ok(_lock) = config.lock_current() else {
-            return unavailable(id);
-        };
-        if config.refresh().is_err() || config.config_issue().is_some() {
+        if !refresh_config(config) {
             return unavailable(id);
         }
-        let roots = Roots::open(config);
-        if !scan.current(config, &roots) {
+        if config.revision() != scan.revision {
             return stale(id);
         }
-        let Some(root) = roots.root(found.kind) else {
+        let Some((root, root_id)) = Roots::open_source(config, found.kind) else {
             return stale(id);
         };
-        let Ok((bytes, _)) = read_checked(root, &found.path) else {
+        if scan.source_identity(found.kind) != Some(&root_id) {
+            return stale(id);
+        }
+        let Ok((bytes, _)) = read_checked(&root, &found.path) else {
             return stale(id);
         };
         if found.digest != digest(&bytes) {
@@ -114,6 +127,13 @@ impl Workspace {
         let Some(document) = document(found.kind, &found.path, &bytes) else {
             return stale(id);
         };
+        if !revision_matches(config, &scan.revision)
+            || !Roots::open_source(config, found.kind)
+                .is_some_and(|(_, identity)| identity == root_id)
+            || !revision_matches(config, &scan.revision)
+        {
+            return stale(id);
+        }
         let truncated = document.body.len() > PREVIEW_BYTES;
         let end = document.body.floor_char_boundary(PREVIEW_BYTES);
         Response::WorkspaceDocument(WorkspaceDocument {
@@ -124,6 +144,19 @@ impl Workspace {
             truncated,
         })
     }
+}
+
+fn refresh_config(config: &mut ConfigStore) -> bool {
+    // Settings are published atomically. Refresh can touch the configured
+    // home, so it must also stay outside the shared configuration lock.
+    // Valid selections survive a folder problem, whereas malformed config
+    // discards the selections. Each source still opens its own verified root.
+    config.refresh().is_ok()
+        && (config.config_issue().is_none() || config.snapshot().storage.is_some())
+}
+
+fn revision_matches(config: &mut ConfigStore, expected: &str) -> bool {
+    refresh_config(config) && config.revision() == expected
 }
 
 fn unavailable(id: &str) -> Response {
@@ -156,52 +189,70 @@ struct Roots {
 
 impl Roots {
     fn open(config: &ConfigStore) -> Self {
-        let knowledge_path = config.knowledge_base_dir();
-        let knowledge = knowledge_path.as_ref().and_then(|path| {
-            open_selected_root(path, Some(config.knowledge_base_identity()?)).ok()
-        });
-        let home_path = config
-            .snapshot()
-            .storage
-            .as_ref()
-            .map(|storage| Path::new(&storage.root));
-        let home = home_path
-            .zip(config.root_identity())
-            .and_then(|(path, identity)| {
-                open_selected_root(path, Some(identity))
-                    .ok()
-                    .map(|(dir, _)| dir)
-            });
-        let summaries = match home {
-            Some(ref home) => match open_child(home, SUMMARIES_DIR) {
-                Ok(dir) => crate::folder_identity::directory_identity(&dir, None)
-                    .map(|identity| Some((dir, identity))),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error.into()),
-            },
-            None => Err(anyhow::anyhow!("Brauser home is unavailable")),
-        };
+        let knowledge = Self::open_knowledge(config);
+        let summaries = Self::open_summaries(config);
         let summaries_unavailable = summaries.is_err();
 
-        // Compare only paths already authorized for this request. This keeps
-        // the generated library out of the wider document walk while
-        // retaining user-authored Markdown elsewhere, regardless of its name.
-        let overlap = knowledge.as_ref().zip(home.as_ref()).and_then(|_| {
-            let kb = std::fs::canonicalize(knowledge_path?).ok()?;
-            let home = std::fs::canonicalize(home_path?).ok()?;
-            Some((kb, home))
-        });
+        // Reserve Brauser's managed paths even if its selected home was
+        // replaced or is temporarily unavailable. The independent KB grant
+        // never authorizes those paths as ordinary knowledge-base files.
+        let overlap = config
+            .knowledge_base_dir()
+            .zip(Self::configured_home(config));
         let knowledge_is_summaries = overlap.as_ref().is_some_and(|(kb, home)| {
-            summaries.as_ref().is_ok_and(Option::is_some) && *kb == home.join(SUMMARIES_DIR)
+            relative_home(&home.join(SUMMARIES_DIR), kb)
+                .is_some_and(|relative| relative.as_os_str().is_empty())
         });
-        let managed_home =
-            overlap.and_then(|(kb, home)| home.strip_prefix(kb).ok().map(Path::to_path_buf));
+        let managed_home = overlap.and_then(|(kb, home)| relative_home(&kb, home));
         Self {
             knowledge,
             summaries: summaries.ok().flatten(),
             summaries_unavailable,
             managed_home,
             knowledge_is_summaries,
+        }
+    }
+
+    fn configured_home(config: &ConfigStore) -> Option<&Path> {
+        Some(Path::new(&config.snapshot().storage.as_ref()?.root))
+    }
+
+    fn open_knowledge(config: &ConfigStore) -> Option<(Dir, String)> {
+        open_selected_root(
+            &config.knowledge_base_dir()?,
+            Some(config.knowledge_base_identity()?),
+        )
+        .ok()
+    }
+
+    fn open_summaries(config: &ConfigStore) -> anyhow::Result<Option<(Dir, String)>> {
+        if let Some(storage) = &config.snapshot().storage {
+            match storage.summaries_dir.as_deref() {
+                None => return Ok(None),
+                Some(SUMMARIES_DIR) => (),
+                Some(_) => anyhow::bail!("summary layout needs migration"),
+            }
+        }
+        let path = Self::configured_home(config)
+            .ok_or_else(|| anyhow::anyhow!("Brauser home is unavailable"))?;
+        let identity = config
+            .root_identity()
+            .ok_or_else(|| anyhow::anyhow!("Brauser home has not been verified"))?;
+        let (home, _) = open_selected_root(path, Some(identity))?;
+        match open_child(&home, SUMMARIES_DIR) {
+            Ok(dir) => {
+                let identity = crate::folder_identity::directory_identity(&dir, None)?;
+                Ok(Some((dir, identity)))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn open_source(config: &ConfigStore, kind: Kind) -> Option<(Dir, String)> {
+        match kind {
+            Kind::Knowledge => Self::open_knowledge(config),
+            Kind::Summary => Self::open_summaries(config).ok().flatten(),
         }
     }
 
@@ -226,6 +277,15 @@ impl Roots {
     }
 }
 
+fn relative_home(base: &Path, candidate: &Path) -> Option<PathBuf> {
+    if let Ok(relative) = candidate.strip_prefix(base) {
+        return Some(relative.to_path_buf());
+    }
+    let base = std::fs::canonicalize(base).ok()?;
+    let candidate = std::fs::canonicalize(candidate).ok()?;
+    candidate.strip_prefix(base).ok().map(Path::to_path_buf)
+}
+
 struct Scan {
     id: String,
     revision: String,
@@ -237,6 +297,7 @@ struct Scan {
     checked: u32,
     skipped: u32,
     limited: bool,
+    resumable: bool,
 }
 
 struct Location {
@@ -278,11 +339,19 @@ impl Scan {
             checked: 0,
             skipped,
             limited: false,
+            resumable: true,
         }
     }
 
     fn current(&self, config: &ConfigStore, roots: &Roots) -> bool {
         self.revision == config.revision() && self.identity == roots.identity()
+    }
+
+    fn source_identity(&self, kind: Kind) -> Option<&String> {
+        match kind {
+            Kind::Knowledge => self.identity.0.as_ref(),
+            Kind::Summary => self.identity.1.as_ref(),
+        }
     }
 
     fn page(&mut self, id: &str, roots: &Roots) -> DocumentWorkspaceBatch {
@@ -467,16 +536,38 @@ struct Document<'a> {
 
 impl Document<'_> {
     fn match_query(&self, path: &Path, query: &str) -> Option<String> {
-        if let Some(line) = self
-            .body
-            .lines()
-            .find(|line| line.to_lowercase().contains(query))
-        {
-            return Some(plain_line(line, 200));
+        let mapper = CaseMapper::new();
+        if let Some(snippet) = self.body.lines().find_map(|line| {
+            let line = line.trim();
+            let folded = mapper.fold_string(line);
+            let match_at = folded.find(query)?;
+            let start = if line.is_ascii() {
+                match_at.saturating_sub(40)
+            } else {
+                let mut folded_bytes = 0;
+                let mut context = std::collections::VecDeque::with_capacity(41);
+                for (offset, character) in line.char_indices() {
+                    context.push_back(offset);
+                    if context.len() == 41 {
+                        context.pop_front();
+                    }
+                    if folded_bytes >= match_at {
+                        break;
+                    }
+                    folded_bytes += mapper.fold_string(character.encode_utf8(&mut [0; 4])).len();
+                    if folded_bytes > match_at {
+                        break;
+                    }
+                }
+                context.front().copied().unwrap_or_default()
+            };
+            Some(plain_line(&line[start..], 200))
+        }) {
+            return Some(snippet);
         }
-        (self.metadata.to_lowercase().contains(query)
-            || self.title.to_lowercase().contains(query)
-            || path.to_string_lossy().to_lowercase().contains(query))
+        (mapper.fold_string(self.metadata).contains(query)
+            || mapper.fold_string(&self.title).contains(query)
+            || mapper.fold_string(&path.to_string_lossy()).contains(query))
         .then(String::new)
     }
 }

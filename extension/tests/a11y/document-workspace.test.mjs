@@ -22,14 +22,22 @@ test("saved Views open from the sidebar and stream both sources", async (t) => {
   await query.press("Enter");
   await panel.waitForFunction(() => fixture.actions.some((url) => url.includes("document-workspace.html#")));
   const firstURL = await panel.evaluate(() => fixture.actions.find((url) => url.includes("document-workspace.html#")));
-  assert.match(firstURL, /document-workspace\.html#[a-f0-9]{64}$/);
+  assert.match(firstURL, /document-workspace\.html#[a-f0-9-]{36}$/);
   assert.ok(!firstURL.includes("Aurora"), "the query stays out of the tab URL");
   await query.fill("Delta");
   await panel.getByRole("button", { name: "Create View" }).click();
   await panel.waitForFunction(() => fixture.actions.filter((url) => url.includes("document-workspace.html#")).length === 2);
   await panel.getByRole("button", { name: "Open Document Workspace" }).click();
   await panel.waitForFunction(() => fixture.actions.includes(location.origin + "/document-workspace.html"));
-  const saved = await panel.evaluate(() => chrome.storage.local.get(null));
+  const savedViews = () => panel.evaluate(async () => Object.fromEntries(
+    Object.entries(await chrome.storage.local.get(null)).filter(([key]) => key.startsWith("document-view:")),
+  ));
+  const saved = await savedViews();
+  await query.fill(" AURORA ");
+  await query.press("Enter");
+  await panel.waitForFunction(() => fixture.actions.filter((url) => url.includes("document-workspace.html#")).length === 3);
+  assert.equal(await panel.evaluate(() => fixture.actions.at(-1)), firstURL);
+  assert.deepEqual(await savedViews(), saved);
 
   const page = await context.newPage();
   const errors = [];

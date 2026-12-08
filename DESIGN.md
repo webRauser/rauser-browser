@@ -1134,7 +1134,7 @@ A View is a saved, case-insensitive literal search phrase.
 The sidebar's **Create View** saves the phrase in local extension storage and opens the dedicated workspace with that View selected.
 Submitting the same phrase again reuses the saved View.
 The sidebar's **Open** action brings up the workspace and its **Saved View** chooser.
-The tab URL stores a View ID and does not carry the phrase.
+The tab URL stores a random View ID and does not carry the phrase.
 
 The native host searches UTF-8 Markdown in the picker-approved knowledge base and owned summaries under the picker-approved Brauser home.
 When the knowledge base follows the home, the host searches both kinds of content from that selection.
