@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{APP_NAME}} · Document Workspace</title>
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="document-workspace.css" />
+  </head>
+  <body>
+    <main>
+      <header class="workspace-header">
+        <h1>Document Workspace</h1>
+        <div class="workspace-controls">
+          <label for="saved-view">Saved View</label>
+          <select id="saved-view" disabled><option value="">Choose a View</option></select>
+          <button id="workspace-refresh" type="button" disabled>Refresh</button>
+          <button type="button" data-theme-toggle aria-pressed="true" title="Switch to light mode">Dark mode</button>
+        </div>
+      </header>
+      <p id="workspace-status" class="workspace-status" role="status">Loading saved Views…</p>
+      <div class="workspace" id="workspace" hidden>
+        <section class="document-library" aria-labelledby="matches-heading">
+          <h2 id="matches-heading">Matches</h2>
+          <div class="results-scroll">
+            <section id="knowledge-results" hidden aria-labelledby="knowledge-heading">
+              <h3 id="knowledge-heading">Knowledge base</h3>
+              <ul id="knowledge-list"></ul>
+            </section>
+            <section id="summary-results" hidden aria-labelledby="summary-heading">
+              <h3 id="summary-heading">Saved summaries</h3>
+              <ul id="summary-list"></ul>
+            </section>
+          </div>
+        </section>
+        <section class="document-reader" aria-labelledby="preview-heading">
+          <header>
+            <h2 id="preview-heading">Preview</h2>
+            <p id="preview-path" class="document-path" hidden></p>
+            <a id="preview-source" target="_blank" rel="noopener noreferrer" hidden>Open source</a>
+          </header>
+          <div class="reader-scroll" tabindex="0" role="region" aria-label="Document text">
+            <p id="preview-status" role="status">Select a match to read it.</p>
+            <article id="preview-document" hidden></article>
+          </div>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="document-workspace.js"></script>
+  </body>
+</html>

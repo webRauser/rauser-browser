@@ -34,10 +34,11 @@ These steps install the unpacked development build on Google Chrome Stable for m
 | Track activity on a site | Use **Capture Site** on a page from that site. Review and save the rules for the pages and accounts you want to track. On unfamiliar sites, Brauser drafts rules from local URL patterns without an agent. Pause capture from the sidebar or manage site rules in **Settings**. |
 | Review activity or share a worklog | Open **Recent** to see captured artifacts across tools. Choose a period, review any capture gaps, and copy the worklog. You can also choose specific entries or one recorded focus session to share. |
 | Find a previously captured artifact | Open **Artifact Explorer** from the sidebar. Search titles and saved context, filter by source or saved metadata, then open the original or its summary. |
+| Bring documents on a subject together | Type a search phrase in **Document Workspace** in the sidebar and choose **Create View**. Open **Document Workspace** and choose a **Saved View** to run it again. |
 | Save a page to read later | Click **Stash** on the page, then choose **Open Brauser Stash** from the sidebar. Search saved pages and their available notes and summaries, pin an entry, or mark it done. |
 | Summarize a page or ask an agent to do something | Set up a harness, then choose **Summarize & log** or enter an instruction in the task bar. |
 
-Notes work on HTTP(S) pages regardless of capture rules. Automatic activity capture is opt-in by site and applies to pages that match the site's saved rules. Notes, manual capture setup, Artifact Explorer, and saving a link to Stash work without an agent. [Permissions](DESIGN.md#8-extension-permissions) · [Feature details](DESIGN.md#5-features)
+Notes work on HTTP(S) pages regardless of capture rules. Automatic activity capture is opt-in by site and applies to pages that match the site's saved rules. Notes, manual capture setup, Artifact Explorer, Document Workspace, and saving a link to Stash work without an agent. [Permissions](DESIGN.md#8-extension-permissions) · [Feature details](DESIGN.md#5-features)
 
 ## Agent setup
 

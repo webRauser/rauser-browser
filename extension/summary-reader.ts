@@ -54,6 +54,11 @@ function writeTokens(root: HTMLElement, tokens: Token[]): void {
   }
 }
 
+export function renderMarkdown(root: HTMLElement, body: string): void {
+  root.replaceChildren();
+  writeTokens(root, markdown.parse(body, {}));
+}
+
 let activeReader: HTMLDialogElement | null = null;
 
 export function closeSummaryReader(): void {
@@ -145,7 +150,7 @@ export async function openSummaryReader(host: Pick<HostClient, "call">, selectio
       return;
     }
     const article = document.createElement("article");
-    writeTokens(article, markdown.parse(summary.body, {}));
+    renderMarkdown(article, summary.body);
     content.replaceChildren(article);
   } catch (error) {
     if (!drawer.open) return;

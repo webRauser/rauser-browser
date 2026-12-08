@@ -1672,6 +1672,8 @@
     },
     "Request": {
       "oneOf": [
+        { "$ref": "#/$defs/SearchDocumentWorkspaceRequest" },
+        { "$ref": "#/$defs/ReadWorkspaceDocumentRequest" },
         { "$ref": "#/$defs/StageOutboundLinksRequest" },
         { "$ref": "#/$defs/PublishOutboundLinksRequest" },
         { "$ref": "#/$defs/DrainOutboundLinksRequest" },
@@ -1774,6 +1776,8 @@
     },
     "Response": {
       "oneOf": [
+        { "$ref": "#/$defs/DocumentWorkspaceBatch" },
+        { "$ref": "#/$defs/WorkspaceDocument" },
         { "$ref": "#/$defs/OutboundLinksStaged" },
         { "$ref": "#/$defs/OutboundLinksDrained" },
         { "$ref": "#/$defs/OutboundLinksRecorded" },
@@ -4538,6 +4542,241 @@
         "protocol_version": { "type": "integer", "const": 8 },
         "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "relative_path": { "type": "string", "minLength": 1, "maxLength": 4096 }
+      }
+    },
+    "SearchDocumentWorkspaceRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Start a literal search or advance one batch on this connection.",
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "query",
+        "scan_id"
+      ],
+      "properties": {
+        "type": {
+          "const": "search_document_workspace"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "scan_id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 36
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "DocumentWorkspaceBatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The next batch of matches and cumulative search progress.",
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "scan_id",
+        "items",
+        "checked",
+        "skipped",
+        "complete",
+        "limited",
+        "knowledge_unavailable",
+        "summaries_unavailable"
+      ],
+      "properties": {
+        "type": {
+          "const": "document_workspace_batch"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "scan_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/DocumentWorkspaceHit"
+          }
+        },
+        "checked": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "limited": {
+          "type": "boolean"
+        },
+        "knowledge_unavailable": {
+          "type": "boolean"
+        },
+        "summaries_unavailable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "DocumentWorkspaceHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "path",
+        "snippet"
+      ],
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999
+        },
+        "kind": {
+          "$ref": "#/$defs/DocumentWorkspaceKind"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "snippet": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        }
+      }
+    },
+    "DocumentWorkspaceKind": {
+      "type": "string",
+      "enum": [
+        "knowledge",
+        "summary"
+      ]
+    },
+    "ReadWorkspaceDocumentRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Read one result identified by a scan on this native connection.",
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "scan_id",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "read_workspace_document"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "scan_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999
+        }
+      }
+    },
+    "WorkspaceDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Markdown preview and, for a saved summary, the checked source address.",
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "body",
+        "source_url",
+        "truncated"
+      ],
+      "properties": {
+        "type": {
+          "const": "workspace_document"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "body": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 131072
+        },
+        "source_url": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "truncated": {
+          "type": "boolean"
+        }
       }
     },
     "ReadSummaryRequest": {

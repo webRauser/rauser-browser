@@ -1128,6 +1128,26 @@ Pin compares the current configuration lock name with the held file before publi
 
 The first changed pin creates a home-bound `stash-pins.owner` marker and a host-named `stash-pins-<uuid>/` directory. The marker binds the home and directory identities. Create-only, checksummed records bind each change to its slot, Stash ID, exact saved receipt and previous pin revision. A lost acknowledgement can be retried with the same desired state and revision. Invalid, linked or substituted occupants cause pin-aware access to fail closed while legacy Stash remains readable. If the owner marker is missing, the host checks up to 10,000 home-directory names before treating the home as new. It refuses retained history and unknown occupants of reserved names. Empty abandoned staging folders remain in place and are never reused. A downgraded host ignores the namespace and continues to write the original completion receipts. Keep the marker and directory together in their original home. Reindex reads the existing content directories and leaves pin history intact.
 
+### 5.4a Document Workspace
+
+A View is a saved, case-insensitive literal search phrase.
+The sidebar's **Create View** saves the phrase in local extension storage and opens the dedicated workspace with that View selected.
+Submitting the same phrase again reuses the saved View.
+The sidebar's **Open** action brings up the workspace and its **Saved View** chooser.
+The tab URL stores a View ID and does not carry the phrase.
+
+The native host searches UTF-8 Markdown in the picker-approved knowledge base and owned summaries under the picker-approved Brauser home.
+When the knowledge base follows the home, the host searches both kinds of content from that selection.
+When a separate knowledge base becomes unavailable, the summary source remains independent.
+The search matches title, local path, metadata and content.
+It skips dot entries, symlinks, and Brauser's generated summary, artifact, log and queue folders in the general knowledge-base walk.
+The host rechecks folder identity and the config revision on each batch and preview request.
+Both sources return results incrementally, including source-availability and skip counts.
+The workspace reports the 1,000-result limit and previews up to 128 KiB of a Markdown file of up to 1 MiB.
+Each preview uses a result ID scoped to the active native connection and refuses a document that changed since search.
+The reader shares the safe Markdown renderer used for summaries and offers the saved page's validated source URL.
+Search, preview, and saved Views need no AI harness or network access.
+
 ### 5.5 Related pages
 
 **Artifact Explorer.** The sidebar's **Artifact Explorer** button opens a full web page in the browser's main area, reusing an existing Explorer tab when available.
@@ -1271,7 +1291,7 @@ The note starts at the same position when switching between supported and unsupp
 Arrived via shows attributed navigation days, and Links to and Linked from describe inspected page contents (§5.5).
 Related-page search remains unbuilt (§5.5).
 
-When a Brauser Settings, Artifact Explorer, Stash, or Tasks tab is active, This page shows a directory of those four pages in place of the page card and empty note editor.
+When a Brauser Settings, Artifact Explorer, Stash, Document Workspace, or Tasks tab is active, This page shows a directory of those pages in place of the page card and empty note editor.
 Any pending note recovery remains accessible below the directory.
 Each card names its purpose, highlights the current destination where applicable, and uses the existing tab opener for navigation.
 The directory shows global capture status and configured site count, the artifact library total, a bounded count of Stash pages still to read, and the task tracker's active task count.

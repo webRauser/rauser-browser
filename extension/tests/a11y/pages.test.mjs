@@ -35,7 +35,7 @@ for (const colorScheme of ["light", "dark"]) {
       chrome.tabs.onActivated.fire({ tabId: fixture.tab.id, windowId: 1 });
     });
     await directory.waitFor();
-    assert.equal(await directory.getByRole("button").count(), 4);
+    assert.equal(await directory.getByRole("button").count(), 5);
     const stash = directory.getByRole("button", { name: "Stash" });
     assert.equal(await stash.getAttribute("aria-current"), "page");
     assert.equal(await stash.getByText("Current page").isVisible(), true);
