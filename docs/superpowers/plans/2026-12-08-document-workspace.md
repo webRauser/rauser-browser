@@ -18,7 +18,7 @@
 
 ## Resolved decisions
 
-- A View is a trimmed, case-insensitive literal query, reused when the same query is submitted again.
+- A View stores a trimmed literal query and reuses the saved View for simple letter-case variants. Search uses Unicode case folding.
 - The workspace searches UTF-8 Markdown and presents a read-only preview and the saved source link for summaries.
 - Use the configured knowledge-base folder, or the chosen Brauser home when the knowledge base follows it. A replaced or unavailable selection stays unavailable until repaired.
 - Search progress and source failures appear in the workspace. Explicit browser focus and the saved View chooser remain available during a scan.

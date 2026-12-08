@@ -1132,7 +1132,7 @@ The first changed pin creates a home-bound `stash-pins.owner` marker and a host-
 
 A View is a saved, case-insensitive literal search phrase.
 The sidebar's **Create View** saves the phrase in local extension storage and opens the dedicated workspace with that View selected.
-Submitting the same phrase again reuses the saved View.
+Submitting the same trimmed phrase again reuses the saved View, including simple letter-case differences.
 The sidebar's **Open** action brings up the workspace and its **Saved View** chooser.
 The tab URL stores a random View ID and does not carry the phrase.
 
@@ -1140,7 +1140,7 @@ The native host searches UTF-8 Markdown in the picker-approved knowledge base an
 When the knowledge base follows the home, the host searches both kinds of content from that selection.
 When a separate knowledge base becomes unavailable, the summary source remains independent.
 The search matches title, local path, metadata and content.
-It skips dot entries, symlinks, and Brauser's generated summary, artifact, log and queue folders in the general knowledge-base walk.
+It skips dot entries, symlinks, and Brauser's generated summary, artifact, log and queue locations, including legacy paths awaiting migration.
 The host rechecks folder identity and the config revision on each batch and preview request.
 Both sources return results incrementally, including source-availability and skip counts.
 The workspace reports the 1,000-result limit and previews up to 128 KiB of a Markdown file of up to 1 MiB.

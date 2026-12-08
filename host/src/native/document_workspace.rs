@@ -127,7 +127,8 @@ impl Workspace {
         let Some(document) = document(found.kind, &found.path, &bytes) else {
             return stale(id);
         };
-        if !revision_matches(config, &scan.revision)
+        if !refresh_config(config)
+            || config.revision() != scan.revision
             || !Roots::open_source(config, found.kind)
                 .is_some_and(|(_, identity)| identity == root_id)
             || !revision_matches(config, &scan.revision)
@@ -155,8 +156,8 @@ fn refresh_config(config: &mut ConfigStore) -> bool {
         && (config.config_issue().is_none() || config.snapshot().storage.is_some())
 }
 
-fn revision_matches(config: &mut ConfigStore, expected: &str) -> bool {
-    refresh_config(config) && config.revision() == expected
+fn revision_matches(config: &ConfigStore, expected: &str) -> bool {
+    config.disk_revision_matches(expected).unwrap_or(false)
 }
 
 fn unavailable(id: &str) -> Response {
@@ -183,8 +184,8 @@ struct Roots {
     knowledge: Option<(Dir, String)>,
     summaries: Option<(Dir, String)>,
     summaries_unavailable: bool,
-    managed_home: Option<PathBuf>,
-    knowledge_is_summaries: bool,
+    excluded: Vec<PathBuf>,
+    knowledge_is_managed: bool,
 }
 
 impl Roots {
@@ -196,20 +197,36 @@ impl Roots {
         // Reserve Brauser's managed paths even if its selected home was
         // replaced or is temporarily unavailable. The independent KB grant
         // never authorizes those paths as ordinary knowledge-base files.
-        let overlap = config
-            .knowledge_base_dir()
-            .zip(Self::configured_home(config));
-        let knowledge_is_summaries = overlap.as_ref().is_some_and(|(kb, home)| {
-            relative_home(&home.join(SUMMARIES_DIR), kb)
-                .is_some_and(|relative| relative.as_os_str().is_empty())
-        });
-        let managed_home = overlap.and_then(|(kb, home)| relative_home(&kb, home));
+        let mut knowledge_is_managed = false;
+        let mut excluded = Vec::new();
+        if let (Some(kb), Some(storage)) = (
+            config.knowledge_base_dir(),
+            config.snapshot().storage.as_ref(),
+        ) {
+            let home = Path::new(&storage.root);
+            for name in [
+                SUMMARIES_DIR,
+                ARTIFACTS_DIR,
+                LOGS_DIR,
+                LATER_DIR,
+                &storage.artifacts_dir,
+                &storage.log_dir,
+                &storage.later_dir,
+                storage.summaries_dir.as_deref().unwrap_or(SUMMARIES_DIR),
+            ] {
+                let managed = home.join(name);
+                knowledge_is_managed |= relative_to(&managed, &kb).is_some();
+                if let Some(path) = relative_to(&kb, &managed) {
+                    excluded.push(path);
+                }
+            }
+        }
         Self {
             knowledge,
             summaries: summaries.ok().flatten(),
             summaries_unavailable,
-            managed_home,
-            knowledge_is_summaries,
+            excluded,
+            knowledge_is_managed,
         }
     }
 
@@ -277,7 +294,7 @@ impl Roots {
     }
 }
 
-fn relative_home(base: &Path, candidate: &Path) -> Option<PathBuf> {
+fn relative_to(base: &Path, candidate: &Path) -> Option<PathBuf> {
     if let Ok(relative) = candidate.strip_prefix(base) {
         return Some(relative.to_path_buf());
     }
@@ -314,7 +331,7 @@ impl Scan {
                 kind,
                 dirs: Vec::new(),
             };
-            if kind == Kind::Knowledge && roots.knowledge_is_summaries {
+            if kind == Kind::Knowledge && roots.knowledge_is_managed {
                 return walk;
             }
             if let Some(dir) = roots.root(kind) {
@@ -373,7 +390,7 @@ impl Scan {
             let Some(root) = roots.root(kind) else {
                 continue;
             };
-            let path = match walk.step(root, roots.managed_home.as_deref()) {
+            let path = match walk.step(root, &roots.excluded) {
                 Ok(Some(path)) => path,
                 Ok(None) => continue,
                 Err(_) => {
@@ -440,7 +457,7 @@ struct Walk {
 
 impl Walk {
     /// Take one traversal step even when it finds no usable document.
-    fn step(&mut self, root: &Dir, managed_home: Option<&Path>) -> io::Result<Option<PathBuf>> {
+    fn step(&mut self, root: &Dir, excluded: &[PathBuf]) -> io::Result<Option<PathBuf>> {
         let Some(folder) = self.dirs.last_mut() else {
             return Ok(None);
         };
@@ -459,9 +476,7 @@ impl Walk {
         let path = folder.path.join(name);
         let kind = entry.file_type()?;
         if kind.is_dir() && self.kind == Kind::Knowledge {
-            let managed = managed_home == Some(folder.path.as_path())
-                && matches!(name, ARTIFACTS_DIR | LATER_DIR | LOGS_DIR | SUMMARIES_DIR);
-            if managed || name == "node_modules" {
+            if excluded.contains(&path) || name == "node_modules" {
                 return Ok(None);
             }
             if self.dirs.len() >= MAX_DEPTH {

@@ -216,6 +216,64 @@ fn replacement_home_cannot_expose_managed_folders_as_knowledge_documents() {
 }
 
 #[test]
+fn overlapping_knowledge_search_excludes_legacy_paths_awaiting_migration() {
+    let fixture = tempfile::tempdir().unwrap();
+    let kb = fixture.path().join("kb");
+    let home = kb.join("brauser");
+    fs::create_dir_all(home.join("summaries")).unwrap();
+    fs::create_dir_all(home.join("old/content")).unwrap();
+    fs::create_dir_all(home.join("old/history")).unwrap();
+    fs::write(kb.join("decision.md"), "Aurora user decision").unwrap();
+    fs::write(home.join("old/content/summary.md"), "Aurora old summary").unwrap();
+    fs::write(home.join("old/history/log.md"), "Aurora old log").unwrap();
+    let config_path = fixture.path().join("config.toml");
+    let mut config = selected_at(config_path.clone(), &home, Some(&kb));
+
+    // Create the persisted pre-migration layout directly. Selecting new
+    // settings requires fixed paths, so the normal updater can't create it.
+    let old = fs::read_to_string(&config_path)
+        .unwrap()
+        .replace(
+            "summaries_dir = \"summaries\"",
+            "summaries_dir = \"old/content\"",
+        )
+        .replace("log_dir = \"logs\"", "log_dir = \"old/history\"");
+    assert!(
+        old.contains("summaries_dir = \"old/content\"")
+            && old.contains("log_dir = \"old/history\"")
+    );
+    fs::write(config_path, old).unwrap();
+
+    let mut workspace = Workspace::default();
+    let first = batch(&mut workspace, &mut config, "Aurora", None);
+    assert!(first.summaries_unavailable);
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0].path, "decision.md");
+}
+
+#[test]
+fn rechecks_on_disk_config_after_opening_a_previously_selected_root() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mut config = selected(fixture.path(), None);
+    let before = config.revision().to_owned();
+    assert!(revision_matches(&config, &before));
+    let _verified = Roots::open_source(&config, Kind::Knowledge).unwrap();
+    let mut writer = ConfigStore::for_test(fixture.path().join("config.toml"));
+    writer.refresh().unwrap();
+    let mut updated = writer.snapshot().clone();
+    updated.strip_params.push("example".into());
+    writer.update(updated, &before).unwrap().unwrap();
+    assert_eq!(
+        config.revision(),
+        before,
+        "the reader snapshot still names the previous settings"
+    );
+    assert!(!revision_matches(&config, &before));
+    config.refresh().unwrap();
+    assert!(revision_matches(&config, config.revision()));
+}
+
+#[test]
 fn unicode_literal_search_shows_the_occurrence_in_a_long_paragraph() {
     let text = format!("{} ΚΟΣΜΟΣ is the matching word.", "début ".repeat(80));
     let path = Path::new("topic.md");
