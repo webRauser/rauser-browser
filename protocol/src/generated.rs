@@ -1880,6 +1880,68 @@ pub struct SummaryOpened {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SearchDocumentWorkspaceRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub query: String,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub scan_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentWorkspaceBatch {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub scan_id: String,
+    pub items: Vec<DocumentWorkspaceHit>,
+    pub checked: u32,
+    pub skipped: u32,
+    pub complete: bool,
+    pub limited: bool,
+    pub knowledge_unavailable: bool,
+    pub summaries_unavailable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentWorkspaceHit {
+    pub id: u32,
+    pub kind: DocumentWorkspaceKind,
+    pub title: String,
+    pub path: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentWorkspaceKind {
+    Knowledge,
+    Summary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadWorkspaceDocumentRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub scan_id: String,
+    pub id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceDocument {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub body: String,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub source_url: Option<String>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReadSummaryRequest {
     pub protocol_version: u32,
     pub request_id: String,
@@ -2395,6 +2457,8 @@ pub struct TaskFoldersListed {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)]
 pub enum Request {
+    SearchDocumentWorkspace(SearchDocumentWorkspaceRequest),
+    ReadWorkspaceDocument(ReadWorkspaceDocumentRequest),
     StageOutboundLinks(StageOutboundLinksRequest),
     PublishOutboundLinks(PublishOutboundLinksRequest),
     DrainOutboundLinks(DrainOutboundLinksRequest),
@@ -2462,6 +2526,8 @@ pub enum Request {
 impl Request {
     pub fn protocol_version(&self) -> u32 {
         match self {
+            Self::SearchDocumentWorkspace(value) => value.protocol_version,
+            Self::ReadWorkspaceDocument(value) => value.protocol_version,
             Self::StageOutboundLinks(value) => value.protocol_version,
             Self::PublishOutboundLinks(value) => value.protocol_version,
             Self::DrainOutboundLinks(value) => value.protocol_version,
@@ -2529,6 +2595,8 @@ impl Request {
 
     pub fn request_id(&self) -> &str {
         match self {
+            Self::SearchDocumentWorkspace(value) => &value.request_id,
+            Self::ReadWorkspaceDocument(value) => &value.request_id,
             Self::StageOutboundLinks(value) => &value.request_id,
             Self::PublishOutboundLinks(value) => &value.request_id,
             Self::DrainOutboundLinks(value) => &value.request_id,
@@ -2599,6 +2667,8 @@ impl Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)]
 pub enum Response {
+    DocumentWorkspaceBatch(DocumentWorkspaceBatch),
+    WorkspaceDocument(WorkspaceDocument),
     OutboundLinksStaged(OutboundLinksStaged),
     OutboundLinksDrained(OutboundLinksDrained),
     OutboundLinksRecorded(OutboundLinksRecorded),
@@ -2655,6 +2725,8 @@ pub enum Response {
 impl Response {
     pub fn protocol_version(&self) -> u32 {
         match self {
+            Self::DocumentWorkspaceBatch(value) => value.protocol_version,
+            Self::WorkspaceDocument(value) => value.protocol_version,
             Self::OutboundLinksStaged(value) => value.protocol_version,
             Self::OutboundLinksDrained(value) => value.protocol_version,
             Self::OutboundLinksRecorded(value) => value.protocol_version,
@@ -2711,6 +2783,8 @@ impl Response {
 
     pub fn request_id(&self) -> &str {
         match self {
+            Self::DocumentWorkspaceBatch(value) => &value.request_id,
+            Self::WorkspaceDocument(value) => &value.request_id,
             Self::OutboundLinksStaged(value) => &value.request_id,
             Self::OutboundLinksDrained(value) => &value.request_id,
             Self::OutboundLinksRecorded(value) => &value.request_id,

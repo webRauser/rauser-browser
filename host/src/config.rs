@@ -701,6 +701,16 @@ impl ConfigStore {
         &self.revision
     }
 
+    /// Recheck the published config bytes without checking any selected folders.
+    pub(crate) fn disk_revision_matches(&self, expected: &str) -> Result<bool> {
+        let _lock = self.lock_for_read()?;
+        let config = read_config_file(&self.path)?;
+        Ok(config
+            .as_ref()
+            .map_or(MISSING_REVISION, |file| &file.revision)
+            == expected)
+    }
+
     /// The directory holding config.toml, which also holds host-owned state
     /// such as the harness work directory.
     pub fn dir(&self) -> Result<&Path> {
@@ -803,7 +813,7 @@ impl ConfigStore {
         Ok(Some(revision))
     }
 
-    /// The folder the summary agent reads: the chosen knowledge base folder,
+    /// The folder summaries and Document Workspace read: the chosen knowledge base folder,
     /// or the home folder while none is chosen. The host never writes here.
     pub fn knowledge_base_dir(&self) -> Option<PathBuf> {
         let storage = self.config.storage.as_ref()?;
@@ -1901,7 +1911,13 @@ impl From<StoredConfig> for ConfigSnapshot {
     }
 }
 
-fn read_disk_state(path: &Path) -> Result<DiskState> {
+struct ConfigFile {
+    contents: Vec<u8>,
+    revision: String,
+    oversized: bool,
+}
+
+fn read_config_file(path: &Path) -> Result<Option<ConfigFile>> {
     // Check before opening: opening a FIFO for reading would block while the
     // config lock is held.
     match fs::metadata(path) {
@@ -1913,19 +1929,7 @@ fn read_disk_state(path: &Path) -> Result<DiskState> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(DiskState {
-                config: empty_config(),
-                revision: MISSING_REVISION.into(),
-                issue: None,
-                needs_backup: false,
-                root_identity: None,
-                knowledge_base_identity: None,
-                task_folders: Vec::new(),
-                agent: AgentView::default(),
-                commands: None,
-                adapter_extensions: BTreeMap::new(),
-                retired_adapter_contracts: Vec::new(),
-            });
+            return Ok(None);
         }
         Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
     };
@@ -1955,7 +1959,35 @@ fn read_disk_state(path: &Path) -> Result<DiskState> {
         contents.extend_from_slice(&chunk[..keep]);
     }
     let revision = hasher.finish(metadata.len());
-    if bytes_read > MAX_CONFIG_BYTES as u64 {
+    Ok(Some(ConfigFile {
+        contents,
+        revision,
+        oversized: bytes_read > MAX_CONFIG_BYTES as u64,
+    }))
+}
+
+fn read_disk_state(path: &Path) -> Result<DiskState> {
+    let Some(ConfigFile {
+        contents,
+        revision,
+        oversized,
+    }) = read_config_file(path)?
+    else {
+        return Ok(DiskState {
+            config: empty_config(),
+            revision: MISSING_REVISION.into(),
+            issue: None,
+            needs_backup: false,
+            root_identity: None,
+            knowledge_base_identity: None,
+            task_folders: Vec::new(),
+            agent: AgentView::default(),
+            commands: None,
+            adapter_extensions: BTreeMap::new(),
+            retired_adapter_contracts: Vec::new(),
+        });
+    };
+    if oversized {
         return Ok(DiskState {
             config: empty_config(),
             revision,
@@ -3984,8 +4016,8 @@ fn validate_storage(storage: &StorageConfig) -> Result<()> {
     if !root.is_absolute() {
         bail!("storage.root must be an existing absolute folder selected by the user");
     }
-    // The knowledge base is its own user-selected folder, read only by the
-    // summary agent. It may hold or sit inside the home folder.
+    // The knowledge base is its own user-selected read scope. It may hold
+    // or sit inside the home folder.
     if let Some(knowledge_base) = &storage.knowledge_base_dir {
         if knowledge_base.len() > MAX_ROOT_PATH_BYTES {
             bail!("storage.knowledge_base_dir exceeds the 4096-byte path limit");

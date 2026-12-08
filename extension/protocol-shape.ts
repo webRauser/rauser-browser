@@ -489,6 +489,10 @@ function isBoundedString(value: unknown, max: number, min = 0): boolean {
   return typeof value === "string" && value.length >= min && value.length <= max;
 }
 
+function boundedScalars(value: unknown, max: number, min = 0): boolean {
+  return isBoundedString(value, 2 * max, min) && typeof value === "string" && [...value].length <= max;
+}
+
 function isOneOf(value: unknown, values: ReadonlySet<string>): boolean {
   return typeof value === "string" && values.has(value);
 }
@@ -872,6 +876,22 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
       return true;
     case "summary_opened":
       return typeof value.relative_path === "string";
+    case "document_workspace_batch":
+      return hasExactKeys(value, ["type", "protocol_version", "request_id", "scan_id", "items", "checked", "skipped",
+        "complete", "limited", "knowledge_unavailable", "summaries_unavailable"]) &&
+        isBoundedString(value.scan_id, 36, 36) && explorerCount(value.checked) && explorerCount(value.skipped) &&
+        ["complete", "limited", "knowledge_unavailable", "summaries_unavailable"].every((key) => typeof value[key] === "boolean") &&
+        (!value.limited || value.complete === true) &&
+        isBoundedList(value.items, 16, (hit) => {
+          return isPlainObject(hit) && hasExactKeys(hit, ["id", "kind", "title", "path", "snippet"]) &&
+            isUnsignedInteger(hit.id) && Number(hit.id) < 1000 &&
+            (hit.kind === "knowledge" || hit.kind === "summary") &&
+            boundedScalars(hit.title, 240, 1) && boundedScalars(hit.path, 1024, 1) && boundedScalars(hit.snippet, 200);
+        });
+    case "workspace_document":
+      return hasExactKeys(value, ["type", "protocol_version", "request_id", "body", "source_url", "truncated"]) &&
+        isBoundedString(value.body, 131072) && (value.source_url === null || isBoundedString(value.source_url, 8192, 1)) &&
+        typeof value.truncated === "boolean";
     case "summary_read":
       return hasExactKeys(value, ["type", "protocol_version", "request_id", "source_url", "title", "body"]) &&
         isBoundedString(value.source_url, 8192, 1) &&

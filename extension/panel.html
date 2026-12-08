@@ -56,6 +56,18 @@
         <button id="site-access-reenable" type="button">Open {{APP_NAME}} in Chrome's extension settings</button>
       </div>
 
+      <section class="workspace-launch" aria-labelledby="workspace-launch-label">
+        <div class="workspace-launch-heading">
+          <h2 id="workspace-launch-label">Document Workspace</h2>
+          <button id="open-document-workspace" class="secondary" type="button" aria-label="Open Document Workspace">Open</button>
+        </div>
+        <form id="new-document-view">
+          <input id="document-view-query" type="text" aria-label="New View search phrase" placeholder="Enter a search phrase" maxlength="256" autocomplete="off" required />
+          <button id="create-document-view" class="secondary" type="submit">Create View</button>
+        </form>
+        <p id="workspace-launch-status" class="warning" role="status" hidden></p>
+      </section>
+
       <div id="page-view" role="tabpanel" aria-labelledby="tab-page" tabindex="0">
       <nav id="management-directory" aria-labelledby="management-heading" hidden>
         <h2 id="management-heading">{{APP_NAME}} pages</h2>
@@ -84,6 +96,14 @@
               <span class="management-title">Stash</span>
               <span class="management-description">Revisit pages you saved for later.</span>
               <span class="management-data" id="management-stash-data">Count unavailable</span>
+              <span class="management-current" aria-hidden="true">Current page</span>
+            </span>
+          </button>
+          <button id="management-document-workspace" class="card management-card" type="button">
+            <span class="management-icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m3-10h6m-6 4h4"/></svg></span>
+            <span class="management-copy">
+              <span class="management-title">Document Workspace</span>
+              <span class="management-description">Search local documents with saved Views.</span>
               <span class="management-current" aria-hidden="true">Current page</span>
             </span>
           </button>

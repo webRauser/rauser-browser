@@ -889,3 +889,22 @@ body.panel-page {
 .panel-page .recent-link .recent-coverage[data-limited="true"] { color: var(--amber); }
 .panel-page #site-options:not(:has(#remove-site:not([hidden]), #site-pattern-area:not([hidden]), #capture-explanation:not([hidden]))) { display: none; }
 .panel-page #site-options .extra-body { display: grid; gap: 10px; }
+
+.workspace-launch {
+  flex: none;
+  margin: 4px 12px 8px;
+  padding: 7px 9px 9px;
+  border: 1px solid var(--brauser-edge);
+  border-radius: 10px;
+  background: var(--brauser-surface);
+}
+.workspace-launch-heading, #new-document-view {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.workspace-launch-heading h2 { margin: 0; font-size: 12px; }
+#new-document-view { margin-block-start: 5px; }
+#document-view-query { flex: 1; min-inline-size: 0; width: 100%; }
+#new-document-view button { flex: none; }

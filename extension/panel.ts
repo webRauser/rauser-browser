@@ -28,7 +28,8 @@ import {
   TASK_NEEDS_HARNESS_MESSAGE, TASK_REPAIR_MESSAGE, cleanInstruction, startTask, taskFailureText,
 } from "./task.js";
 import { REUSE_KEY, openTasksPage, takeReuse } from "./task-handoff.js";
-import { openExplorerPage, openStashPage } from "./explorer-handoff.js";
+import { saveDocumentView } from "./document-views.js";
+import { openDocumentWorkspace, openExplorerPage, openStashPage } from "./explorer-handoff.js";
 import { TaskTracker } from "./task-tracker.js";
 import { armTaskNotifications, taskNoticeSignal } from "./task-notifications.js";
 import { TaskFolderPicker } from "./task-folders.js";
@@ -154,6 +155,7 @@ const managementPages = [
   { path: "options.html", card: element<HTMLButtonElement>("management-settings"), open: openSettings },
   { path: "explorer.html", card: element<HTMLButtonElement>("management-explorer"), open: openExplorer },
   { path: "stash.html", card: element<HTMLButtonElement>("management-stash"), open: openStash },
+  { path: "document-workspace.html", card: element<HTMLButtonElement>("management-document-workspace"), open: openWorkspace },
   { path: "tasks.html", card: element<HTMLButtonElement>("management-tasks"), open: openTasks },
 ];
 type ManagementPage = (typeof managementPages)[number];
@@ -3193,6 +3195,35 @@ function openStash(): void {
 }
 explorerButton.addEventListener("click", openExplorer);
 openStashButton.addEventListener("click", openStash);
+
+const newDocumentView = element<HTMLFormElement>("new-document-view");
+const documentViewQuery = element<HTMLInputElement>("document-view-query");
+const createDocumentView = element<HTMLButtonElement>("create-document-view");
+const workspaceLaunchStatus = element("workspace-launch-status");
+function workspaceLaunchFailed(error: unknown): void {
+  workspaceLaunchStatus.textContent = error instanceof Error ? error.message : "Could not open Document Workspace.";
+  workspaceLaunchStatus.hidden = false;
+}
+
+function openWorkspace(): void {
+  workspaceLaunchStatus.hidden = true;
+  void openDocumentWorkspace(chrome).catch(workspaceLaunchFailed);
+}
+element("open-document-workspace").addEventListener("click", openWorkspace);
+newDocumentView.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (createDocumentView.disabled) return;
+  const submitted = documentViewQuery.value;
+  createDocumentView.disabled = true;
+  workspaceLaunchStatus.hidden = true;
+  void saveDocumentView(submitted)
+    .then(async (view) => {
+      await openDocumentWorkspace(chrome, view.id);
+      if (documentViewQuery.value === submitted) documentViewQuery.value = "";
+    })
+    .catch(workspaceLaunchFailed)
+    .finally(() => { createDocumentView.disabled = false; });
+});
 for (const page of managementPages) {
   page.card.addEventListener("click", () => {
     if (page !== managementPage) page.open();

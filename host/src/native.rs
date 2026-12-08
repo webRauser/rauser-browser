@@ -25,6 +25,7 @@ use crate::service::client::{ServiceError, ServiceLink};
 use crate::stash::{self, Unavailable};
 use crate::vault::Vault;
 
+mod document_workspace;
 #[cfg(unix)]
 mod task_note;
 
@@ -122,6 +123,7 @@ pub fn serve_with_context<R: Read, W: Write>(
     let Connection {
         requests,
         interactive,
+        ..
     } = connection;
     span.record("interactive", interactive);
     span.record("requests", requests);
@@ -165,6 +167,7 @@ struct Connection {
     requests: u64,
     /// Whether this is the panel's connection (`panel_request`).
     interactive: bool,
+    workspace: document_workspace::Workspace,
 }
 
 /// Why a connection ended before the end of its input.
@@ -222,7 +225,13 @@ fn serve_requests<R: Read, W: Write>(
         };
         connection.requests += 1;
         connection.interactive = connection.interactive || panel_request(&body);
-        let response = dispatch_json(&body, &mut config, &mut consent, context);
+        let response = dispatch_json(
+            &body,
+            &mut config,
+            &mut consent,
+            context,
+            &mut connection.workspace,
+        );
         write_frame(&mut output, &response).map_err(ServeEnd::Write)?;
     }
 }
@@ -269,6 +278,7 @@ fn dispatch_json(
     config: &mut ConfigStore,
     consent: &mut ConsentAuthority,
     context: &SetupContext<'_>,
+    workspace: &mut document_workspace::Workspace,
 ) -> Response {
     let started = Instant::now();
     let span = tracing::info_span!(
@@ -290,7 +300,7 @@ fn dispatch_json(
             span.record("request_id", request_id.as_str());
             span.record("kind", request_kind(&request));
             record_run_fields(&span, request_run_fields(&request));
-            dispatch(request, config, consent, context)
+            dispatch(request, config, consent, context, workspace)
         }
         Err(response) => {
             span.record("request_id", response.request_id());
@@ -375,6 +385,8 @@ pub fn request_kind(request: &Request) -> &'static str {
         Request::OpenPath(_) => "open_path",
         Request::OpenSummary(_) => "open_summary",
         Request::ReadSummary(_) => "read_summary",
+        Request::SearchDocumentWorkspace(_) => "search_document_workspace",
+        Request::ReadWorkspaceDocument(_) => "read_workspace_document",
         Request::GetAgentEnv(_) => "get_agent_env",
         Request::DraftSite(_) => "draft_site",
         Request::StartSiteDraft(_) => "start_site_draft",
@@ -598,6 +610,7 @@ fn dispatch(
     config: &mut ConfigStore,
     consent: &mut ConsentAuthority,
     context: &SetupContext<'_>,
+    workspace: &mut document_workspace::Workspace,
 ) -> Response {
     let id = request.request_id();
     if !valid_request_id(id) {
@@ -1120,6 +1133,8 @@ fn dispatch(
         Request::GetSiteRestore(value) => crate::capture_site::get_site_restore(value, config),
         Request::OpenSummary(value) => open_summary(value, config, context.open),
         Request::ReadSummary(value) => read_summary(value, config),
+        Request::SearchDocumentWorkspace(value) => workspace.search(config, value),
+        Request::ReadWorkspaceDocument(value) => workspace.read(config, value),
         #[cfg(unix)]
         Request::StartRun(value) => start_run(value, config, context.service),
         #[cfg(unix)]
@@ -4265,6 +4280,36 @@ pub(crate) fn error(request_id: &str, code: ErrorCode, message: &str) -> Respons
 
 #[cfg(test)]
 mod tests {
+
+    fn dispatch_json_fixture(
+        body: &[u8],
+        config: &mut ConfigStore,
+        consent: &mut ConsentAuthority,
+        context: &SetupContext<'_>,
+    ) -> Response {
+        dispatch_json(
+            body,
+            config,
+            consent,
+            context,
+            &mut document_workspace::Workspace::default(),
+        )
+    }
+    fn dispatch_fixture(
+        request: Request,
+        config: &mut ConfigStore,
+        consent: &mut ConsentAuthority,
+        context: &SetupContext<'_>,
+    ) -> Response {
+        dispatch(
+            request,
+            config,
+            consent,
+            context,
+            &mut document_workspace::Workspace::default(),
+        )
+    }
+
     use super::*;
     use crate::frame::{MAX_INBOUND_BYTES, MAX_OUTBOUND_BYTES};
     use crate::index::tests::sql::{Value as SqlValue, sql_rows};
@@ -4667,7 +4712,7 @@ id = "work:{host}/{id}"
         let mut consent = ConsentAuthority::new();
         let context = SetupContext::new();
         let read = json!({"type":"get_adapter_repair", "protocol_version":PROTOCOL_VERSION, "request_id":"repair-read", "expected_revision":revision});
-        let reply = dispatch_json(
+        let reply = dispatch_json_fixture(
             &serde_json::to_vec(&read).unwrap(),
             &mut store,
             &mut consent,
@@ -4684,7 +4729,7 @@ id = "work:{host}/{id}"
         });
         // A repair request has no authority to carry unrelated settings.
         replacement["capture_enabled"] = json!(true);
-        let reply = dispatch_json(
+        let reply = dispatch_json_fixture(
             &serde_json::to_vec(&replacement).unwrap(),
             &mut store,
             &mut consent,
@@ -4698,7 +4743,7 @@ id = "work:{host}/{id}"
             .unwrap()
             .remove("capture_enabled");
         replacement["expected_revision"] = json!("stale");
-        let reply = dispatch_json(
+        let reply = dispatch_json_fixture(
             &serde_json::to_vec(&replacement).unwrap(),
             &mut store,
             &mut consent,
@@ -4707,7 +4752,7 @@ id = "work:{host}/{id}"
         assert!(matches!(reply, Response::Error(ref error) if error.code == ErrorCode::Conflict));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         replacement["expected_revision"] = json!(revision);
-        let reply = dispatch_json(
+        let reply = dispatch_json_fixture(
             &serde_json::to_vec(&replacement).unwrap(),
             &mut store,
             &mut consent,
@@ -4734,7 +4779,7 @@ id = "work:{host}/{id}"
             .unwrap();
         assert_eq!(std::fs::read_to_string(backup).unwrap(), original);
         // Reuse after a successful save is stale, never a second write.
-        let reply = dispatch_json(
+        let reply = dispatch_json_fixture(
             &serde_json::to_vec(&replacement).unwrap(),
             &mut store,
             &mut consent,
@@ -4858,7 +4903,7 @@ id = "work:{host}/{id}"
         let mut consent = ConsentAuthority::new();
         let context = SetupContext::new();
 
-        let updated = dispatch(
+        let updated = dispatch_fixture(
             Request::UpdateConfig(UpdateConfigRequest {
                 protocol_version: PROTOCOL_VERSION,
                 request_id: "update".into(),
@@ -4968,7 +5013,7 @@ id = "work:{host}/{id}"
                 auto_summary: crate::config::default_auto_summary(),
                 adapters: crate::config::empty_config().adapters,
             };
-            let update = dispatch(
+            let update = dispatch_fixture(
                 Request::UpdateConfig(UpdateConfigRequest {
                     protocol_version: PROTOCOL_VERSION,
                     request_id: "probe-update".into(),
@@ -5011,7 +5056,7 @@ id = "work:{host}/{id}"
         let mut config = configured_store(folder.path());
         let mut consent = ConsentAuthority::new();
         let context = SetupContext::new();
-        let read = dispatch(
+        let read = dispatch_fixture(
             Request::GetConfig(GetConfigRequest {
                 protocol_version: PROTOCOL_VERSION,
                 request_id: "read".into(),
@@ -5032,7 +5077,7 @@ id = "work:{host}/{id}"
             "match": [{"path": "/issues/{id:int}"}],
             "id": "work.issue:{host}/{id}",
         }));
-        let updated = dispatch(
+        let updated = dispatch_fixture(
             update_request(&revision, next),
             &mut config,
             &mut consent,
@@ -5057,7 +5102,7 @@ id = "work:{host}/{id}"
         next.strip_params.push("campaign".into());
         let mut consent = ConsentAuthority::new();
         let context = SetupContext::new();
-        match dispatch(
+        match dispatch_fixture(
             update_request("stale", next),
             &mut config,
             &mut consent,
@@ -5087,7 +5132,7 @@ id = "work:{host}/{id}"
         }));
         let revision = config.revision().to_owned();
         assert!(matches!(
-            dispatch(
+            dispatch_fixture(
                 update_request(&revision, next),
                 &mut config,
                 &mut consent,
@@ -5098,7 +5143,7 @@ id = "work:{host}/{id}"
         let revision = config.revision().to_owned();
         let mut next = config.snapshot().clone();
         next.strip_params.push("selected*".into());
-        match dispatch(
+        match dispatch_fixture(
             update_request(&revision, next),
             &mut config,
             &mut consent,
@@ -5140,7 +5185,7 @@ id = "work:{host}/{id}"
                     .map(|n| format!("{n:02}{}", "x".repeat(62)))
                     .collect();
             }
-            match dispatch(
+            match dispatch_fixture(
                 update_request(&revision, next),
                 &mut config,
                 &mut ConsentAuthority::new(),
@@ -5190,7 +5235,7 @@ path = "/items/{id:int}"
         let request = serde_json::json!({"type":"save_evidence","protocol_version":8,
             "request_id":"evidence","url":url,"selection":text});
         let call = |config: &mut ConfigStore, request: &serde_json::Value| {
-            dispatch_json(
+            dispatch_json_fixture(
                 &serde_json::to_vec(request).unwrap(),
                 config,
                 &mut ConsentAuthority::new(),
@@ -6959,7 +7004,7 @@ id = "jira.board:{host}/{id}"
             // adapters repair forgets the board contract: the board gets its
             // URL note again, and the artifact note stays untouched on disk.
             let call = |config: &mut ConfigStore, request| {
-                dispatch(
+                dispatch_fixture(
                     request,
                     config,
                     &mut ConsentAuthority::new(),
@@ -7365,7 +7410,7 @@ id = "jira.board:{host}/{id}"
         write_adapter_config(&path, &root, "");
         std::fs::create_dir(folder.path().join(".config.lock")).unwrap();
         let mut config = loaded(&path);
-        let response = dispatch(
+        let response = dispatch_fixture(
             Request::GetConfig(GetConfigRequest {
                 protocol_version: PROTOCOL_VERSION,
                 request_id: "read".into(),
@@ -8226,7 +8271,7 @@ id = "work:{host}/{id}"
             text: "blocking the release".into(),
         };
         let root_entries = std::fs::read_dir(&root).unwrap().count();
-        let why_response = dispatch(
+        let why_response = dispatch_fixture(
             Request::RecordWhy(brauser_protocol::RecordWhyRequest {
                 protocol_version: PROTOCOL_VERSION,
                 request_id: "why-1".into(),
@@ -9063,7 +9108,7 @@ id = "work:{host}/{id}"
         summary_path: Option<&str>,
         open: crate::open::Opener,
     ) -> Response {
-        dispatch(
+        dispatch_fixture(
             Request::OpenSummary(brauser_protocol::OpenSummaryRequest {
                 protocol_version: PROTOCOL_VERSION,
                 request_id: "open-summary".into(),
@@ -9128,7 +9173,7 @@ id = "work:{host}/{id}"
         fn send(config: &mut ConfigStore, mut request: Value) -> Response {
             request["protocol_version"] = json!(PROTOCOL_VERSION);
             request["request_id"] = request["type"].clone();
-            let response = dispatch_json(
+            let response = dispatch_json_fixture(
                 &serde_json::to_vec(&request).unwrap(),
                 config,
                 &mut ConsentAuthority::new(),
@@ -10005,7 +10050,7 @@ id = "work:{host}/{id}"
         );
         let path = place_summary(&config, &key, url, &text);
         let dispatch_read = |config: &mut ConfigStore, request| {
-            dispatch(
+            dispatch_fixture(
                 Request::ReadSummary(request),
                 config,
                 &mut ConsentAuthority::new(),
@@ -10360,7 +10405,7 @@ id = "work:{host}/{id}"
         std::fs::create_dir(&notes).unwrap();
         let mut config = configured_store(&notes);
         // No site is enabled for logging; notes must still work (§5.3).
-        let response = dispatch(
+        let response = dispatch_fixture(
             Request::LoadNote(brauser_protocol::LoadNoteRequest {
                 protocol_version: PROTOCOL_VERSION,
                 request_id: "load-1".into(),
@@ -10456,7 +10501,7 @@ id = "work:{host}/{id}"
         let notes = folder.path().join("notes");
         std::fs::create_dir(&notes).unwrap();
         let mut config = configured_store(&notes);
-        let saved = match dispatch(
+        let saved = match dispatch_fixture(
             save_request("save-1", "small", "missing"),
             &mut config,
             &mut ConsentAuthority::new(),
@@ -10531,7 +10576,7 @@ id = "work:{host}/{id}"
                     consent: &mut ConsentAuthority,
                     body: &str,
                     revision: &str| {
-            dispatch(
+            dispatch_fixture(
                 Request::SaveNote(brauser_protocol::SaveNoteRequest {
                     protocol_version: PROTOCOL_VERSION,
                     request_id: "save-1".into(),
@@ -13439,7 +13484,7 @@ title = "{title} - Jira"
             probed_at: "2026-10-27T10:00:00Z".into(),
         });
         let revision = config.revision().to_owned();
-        let response = dispatch(
+        let response = dispatch_fixture(
             Request::UpdateConfig(UpdateConfigRequest {
                 protocol_version: PROTOCOL_VERSION,
                 request_id: "write-1".into(),
@@ -13810,7 +13855,7 @@ title = "{title} - Jira"
                 service: Some(link),
                 ..SetupContext::new()
             };
-            dispatch(request, config, &mut ConsentAuthority::new(), &context)
+            dispatch_fixture(request, config, &mut ConsentAuthority::new(), &context)
         }
 
         /// A fake service whose start_run answer echoes the forwarded key.
@@ -13905,7 +13950,7 @@ title = "{title} - Jira"
             ));
 
             // Without a service link, setup is unavailable, not attempted here.
-            let response = dispatch(
+            let response = dispatch_fixture(
                 Request::SetUpHarness(set_up),
                 &mut config,
                 &mut ConsentAuthority::new(),
@@ -13955,7 +14000,7 @@ title = "{title} - Jira"
             ))
             .unwrap();
             let (response, lines, text) = crate::diag::test_capture::capture(|| {
-                dispatch_json(&body, &mut config, &mut ConsentAuthority::new(), &context)
+                dispatch_json_fixture(&body, &mut config, &mut ConsentAuthority::new(), &context)
             });
             // The extension still gets the full reason to show the user.
             assert!(refused(&response).1.contains(PROBE_STDERR));
@@ -14211,7 +14256,7 @@ title = "{title} - Jira"
             );
             // Dispatch routes start_site_draft to the host's own drafter,
             // which needs the service.
-            let response = dispatch(
+            let response = dispatch_fixture(
                 Request::StartSiteDraft(brauser_protocol::StartSiteDraftRequest {
                     review_url: None,
                     revision: None,
@@ -14998,7 +15043,12 @@ title = "{title} - Jira"
                 bodies
                     .iter()
                     .map(|(_, body)| {
-                        dispatch_json(body, &mut config, &mut ConsentAuthority::new(), &context)
+                        dispatch_json_fixture(
+                            body,
+                            &mut config,
+                            &mut ConsentAuthority::new(),
+                            &context,
+                        )
                     })
                     .collect::<Vec<_>>()
             });
@@ -15837,7 +15887,7 @@ id = "work:{host}/{id}"
             }
 
             fn call(&self, config: &mut ConfigStore, request: Request) -> Response {
-                dispatch(
+                dispatch_fixture(
                     request,
                     config,
                     &mut ConsentAuthority::new(),

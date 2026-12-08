@@ -130,7 +130,7 @@ pub(crate) struct Occupant<'a> {
 }
 
 impl<'a> Occupant<'a> {
-    fn inspect(dir: &'a Dir, name: String) -> Result<Inspection<Self>> {
+    pub(crate) fn inspect(dir: &'a Dir, name: String) -> Result<Inspection<Self>> {
         let inspected = match dir.symlink_metadata(&name) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Inspection::Absent),
