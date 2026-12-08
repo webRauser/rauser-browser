@@ -43,6 +43,14 @@ Run the focused browser cases after building with
 `node --test --test-name-pattern='Explorer|explorer' extension/tests/a11y/pages.test.mjs extension/tests/a11y/keyboard.test.mjs`.
 The required CI gate still runs the complete accessibility suite.
 
+## Document Workspace
+
+Use a temporary picker-approved home and knowledge base containing synthetic Markdown and owned summaries.
+Verify progressive results and the saved View round trip with an isolated Chrome profile.
+Cover literal body matches, source grouping, stale previews, a replaced folder, symlink skips and the encoded frame budget.
+The built-page browser test uses a simulated native response to hold a later batch while confirming that the first results are already usable.
+No test reads the user's live folders.
+
 ## Brauser Stash
 
 Use a temporary selected home and synthetic pages for Stash checks.
