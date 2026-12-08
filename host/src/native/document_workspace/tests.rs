@@ -56,6 +56,7 @@ fn batch(
             request_id: "workspace-fixture".into(),
             query: query.into(),
             scan_id,
+            summaries_only: None,
         },
     );
     let Response::DocumentWorkspaceBatch(batch) = response else {
@@ -150,6 +151,41 @@ fn searches_both_sources_incrementally_and_reads_checked_markdown() {
 
     fs::write(tree.path().join(&other.path), "Updated after scanning.").unwrap();
     assert!(matches!(read(&workspace, &mut config, &scan_id, other.id),
+        Response::Error(error) if error.code == ErrorCode::Conflict));
+}
+
+#[test]
+fn external_search_scope_scans_only_owned_summaries() {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = selected(home.path(), None);
+    fs::write(home.path().join("local.md"), "Aurora knowledge-base text").unwrap();
+    write_summary(home.path(), "Aurora summary text");
+    let mut workspace = Workspace::default();
+    let request = SearchDocumentWorkspaceRequest {
+        protocol_version: PROTOCOL_VERSION,
+        request_id: "summary-scan".into(),
+        query: "Aurora".into(),
+        scan_id: None,
+        summaries_only: Some(true),
+    };
+    let Response::DocumentWorkspaceBatch(batch) = workspace.search(&mut config, request.clone())
+    else {
+        panic!("expected a summary batch");
+    };
+    assert_eq!(batch.checked, 1);
+    assert_eq!(batch.items.len(), 1);
+    assert_eq!(batch.items[0].kind, Kind::Summary);
+    assert!(!batch.knowledge_unavailable);
+    assert!(
+        matches!(read(&workspace, &mut config, &batch.scan_id, batch.items[0].id),
+        Response::WorkspaceDocument(doc) if doc.body.contains("Aurora summary text"))
+    );
+    let continuation = SearchDocumentWorkspaceRequest {
+        scan_id: Some(batch.scan_id),
+        summaries_only: None,
+        ..request
+    };
+    assert!(matches!(workspace.search(&mut config, continuation),
         Response::Error(error) if error.code == ErrorCode::Conflict));
 }
 

@@ -1130,13 +1130,13 @@ The first changed pin creates a home-bound `stash-pins.owner` marker and a host-
 
 ### 5.4a Document Workspace
 
-A View is a saved, case-insensitive literal search phrase.
+A View is a saved search phrase.
 The sidebar's **Create View** saves the phrase in local extension storage and opens the dedicated workspace with that View selected.
 Submitting the same trimmed phrase again reuses the saved View, including simple letter-case differences.
 The sidebar's **Open** action brings up the workspace and its **Saved View** chooser.
 The tab URL stores a random View ID and does not carry the phrase.
 
-The native host searches UTF-8 Markdown in the picker-approved knowledge base and owned summaries under the picker-approved Brauser home.
+By default, the native host searches UTF-8 Markdown in the picker-approved knowledge base and owned summaries under the picker-approved Brauser home.
 When the knowledge base follows the home, the host searches both kinds of content from that selection.
 When a separate knowledge base becomes unavailable, the summary source remains independent.
 The search matches title, local path, metadata and content.
@@ -1146,7 +1146,22 @@ Both sources return results incrementally, including source-availability and ski
 The workspace reports the 1,000-result limit and previews up to 128 KiB of a Markdown file of up to 1 MiB.
 Each preview uses a result ID scoped to the active native connection and refuses a document that changed since search.
 The reader shares the safe Markdown renderer used for summaries and offers the saved page's validated source URL.
-Search, preview, and saved Views need no AI harness or network access.
+Local search and previews need no AI harness or network access.
+
+**Optional search API.** In **Settings → Knowledge base search**, enter a search API URL and choose **Test and connect**.
+The host reads the same-origin `/openapi.json`, binds the exact search operation, and validates one representative result before saving the connection.
+Setup supports credential-free GET searches and documented JSON POST searches with a single query string input.
+**Allow POST search** authorizes the test for the exact URL already entered. Editing the URL clears that choice.
+The versioned mapping stores the endpoint and method, the query field, and the recognized result list, title, excerpt, and source link fields.
+Saved mappings live in the host settings directory and use a revision check before replacement.
+Under **Connection options**, supply a test phrase when the default test has too few results.
+
+An active connection receives the original trimmed View phrase and supplies the knowledge-base results in the API's order.
+The host supports HTTPS for public destinations and HTTP at a literal loopback address, and validates the socket addresses before connecting.
+Network requests use bounded JSON, platform certificate verification for HTTPS, and a fixed request budget. Redirects fail the request.
+Search results provide inert text excerpts and validated, explicitly opened web links. Local file paths in search responses confer no file access.
+Saved summaries continue to arrive over their own native connection when the search API is slow or unavailable.
+**Search settings** opens the connection controls from the Workspace. **Use local folder** restores the local knowledge-base scan.
 
 ### 5.5 Related pages
 

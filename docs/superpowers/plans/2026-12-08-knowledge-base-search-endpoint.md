@@ -36,6 +36,13 @@ Store a version, approved URL and method, query binding, any declared paging bin
 
 When the connection is active, use it as Document Workspace's knowledge-base source. Pass the original trimmed View phrase so the search API controls its own matching and ranking. Keep Brauser summaries independently searchable even if the API stalls. Report provider errors and result limits separately from local files checked. Let the user retry the provider or explicitly switch back to the local knowledge base in Settings. An unset connection uses the existing local path. Read the latest configuration before returning remote results, and discard late responses after a View or provider change. Ordinary searches reuse the verified connection through a reusable native host interface and require no model call.
 
+## First delivery
+
+Settings starts with the URL and tests the exact operation described at the same origin's `/openapi.json`.
+The credential-free connector accepts GET and an explicitly approved POST search, and learns recognized result fields from the bounded test response.
+Workspace renders excerpts and validated web links. The checked local reader continues to serve saved summaries and the local knowledge base.
+Additional metadata locations, assisted mapping of unfamiliar response structures, authentication, and separate full-document reads are open design extensions.
+
 ## Tasks
 
 1. Define the smallest verified connection and fixture set. Cover an explicit description URL, discovery through a service description link or a fixed metadata location, an opaque URL, and an ambiguous description. Include a documented POST with an unspecified response schema and a sample that uses `label` and `excerpt` fields.
@@ -43,3 +50,10 @@ When the connection is active, use it as Document Workspace's knowledge-base sou
 3. Add URL-first Settings, connection status and recovery. Introduce the tool-free assistant for ambiguous mappings after the deterministic setup path works.
 4. Use the connection for the Workspace knowledge-base source, with independent summary search, bounded remote results and safe previews or links. Exercise existing saved Views and legacy configuration.
 5. Verify that one URL connects end to end against a fixture with an advertised description and a known result. Start a fresh host with the saved mapping and the setup agent unavailable, then issue a different query and check that it sends only the search request. Cover private destination changes, redirects, unsupported authentication, empty verification, outdated schema, provider replacement during setup, provider failure, and unchanged local search. Verify one actual provider separately before claiming compatibility with it.
+
+## First delivery checks
+
+- [x] D1. URL and documented query binding, including POST authorization and persisted replay through a fresh host.
+- [x] D2. Settings setup, test match, local switch, and the Workspace treatment of provider delays and failures.
+- [x] D3. Scoped summary-only native scans preserve the summary reader while a provider serves the knowledge base.
+- [ ] D4. Complete the repository review, CI, and supported development deployment. Confirm that Chrome has loaded the build carrying the URL field.

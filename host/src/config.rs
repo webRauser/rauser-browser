@@ -2117,9 +2117,9 @@ fn repairable_history(history: Vec<serde_json::Value>) -> Vec<serde_json::Value>
     kept
 }
 
-/// Atomically replace config.toml with `serialized` and return its revision.
+/// Atomically replace a host settings file and return its revision.
 /// Callers hold the config lock and have checked the current revision.
-fn publish_config(parent: &Path, path: &Path, serialized: &str) -> Result<String> {
+pub(crate) fn publish_config(parent: &Path, path: &Path, serialized: &str) -> Result<String> {
     let temporary = parent.join(format!(".config-{}.tmp", Uuid::new_v4()));
     let (mut file, _cleanup) = create_temporary(&temporary)?;
     let write_result = (|| -> Result<()> {

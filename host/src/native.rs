@@ -26,6 +26,7 @@ use crate::stash::{self, Unavailable};
 use crate::vault::Vault;
 
 mod document_workspace;
+mod knowledge_search;
 #[cfg(unix)]
 mod task_note;
 
@@ -387,6 +388,9 @@ pub fn request_kind(request: &Request) -> &'static str {
         Request::ReadSummary(_) => "read_summary",
         Request::SearchDocumentWorkspace(_) => "search_document_workspace",
         Request::ReadWorkspaceDocument(_) => "read_workspace_document",
+        Request::GetKnowledgeSearch(_) => "get_knowledge_search",
+        Request::SetKnowledgeSearch(_) => "set_knowledge_search",
+        Request::SearchKnowledgeBase(_) => "search_knowledge_base",
         Request::GetAgentEnv(_) => "get_agent_env",
         Request::DraftSite(_) => "draft_site",
         Request::StartSiteDraft(_) => "start_site_draft",
@@ -1135,6 +1139,9 @@ fn dispatch(
         Request::ReadSummary(value) => read_summary(value, config),
         Request::SearchDocumentWorkspace(value) => workspace.search(config, value),
         Request::ReadWorkspaceDocument(value) => workspace.read(config, value),
+        Request::GetKnowledgeSearch(value) => knowledge_search::get(config, value),
+        Request::SetKnowledgeSearch(value) => knowledge_search::set(config, value),
+        Request::SearchKnowledgeBase(value) => knowledge_search::search(config, value),
         #[cfg(unix)]
         Request::StartRun(value) => start_run(value, config, context.service),
         #[cfg(unix)]
