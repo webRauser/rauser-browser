@@ -312,14 +312,7 @@ impl Binding {
             let Some((path, operation)) = matching_operation(spec, &url, key) else {
                 continue;
             };
-            if method == Method::Post
-                && !["operationId", "summary"].into_iter().any(|field| {
-                    operation[field]
-                        .as_str()
-                        .and_then(|text| text.trim().split([' ', '_', '-']).next())
-                        .is_some_and(|word| word.eq_ignore_ascii_case("search"))
-                })
-            {
+            if method == Method::Post && !declares_search(operation) {
                 continue;
             }
             let security = operation.get("security").or_else(|| spec.get("security"));
@@ -410,15 +403,13 @@ fn matching_operation<'a>(
                                 let Ok(base) = description.join(base) else {
                                     return false;
                                 };
+                                let server_path = if base.path() == "/" { "" } else { base.path() };
                                 base.origin() == endpoint.origin()
                                     && base.username().is_empty()
                                     && base.password().is_none()
                                     && base.query().is_none()
                                     && base.fragment().is_none()
-                                    && endpoint
-                                        .path()
-                                        .strip_prefix(base.path().trim_end_matches('/'))
-                                        == Some(route)
+                                    && endpoint.path().strip_prefix(server_path) == Some(route)
                             })
                     }
                 }
@@ -470,23 +461,51 @@ fn parameters<'a>(
 
 fn get_binding<'a>(spec: &'a Value, path: &'a Value, operation: &'a Value) -> Option<&'a str> {
     let parameters = parameters(spec, path, operation)?;
-    let mut matches = parameters
+    let strings: Vec<_> = parameters
         .iter()
         .copied()
-        .filter(|value| value["in"] == "query" && value["name"].as_str().is_some_and(query_name));
-    let candidate = matches.next()?;
-    if matches.next().is_some()
-        || parameters
-            .iter()
-            .any(|value| value["required"] == true && !std::ptr::eq(*value, candidate))
+        .filter(|parameter| {
+            parameter["in"] == "query"
+                && parameter
+                    .get("schema")
+                    .and_then(|schema| local_ref(spec, schema))
+                    .is_some_and(|schema| schema["type"] == "string")
+        })
+        .collect();
+    let mut named = strings
+        .iter()
+        .copied()
+        .filter(|value| value["name"].as_str().is_some_and(query_name));
+    let candidate = if let Some(candidate) = named.next() {
+        if named.next().is_some() {
+            return None;
+        }
+        candidate
+    } else {
+        let [only] = strings.as_slice() else {
+            return None;
+        };
+        if !declares_search(operation) || only["required"] != true {
+            return None;
+        }
+        *only
+    };
+    if parameters
+        .iter()
+        .any(|value| value["required"] == true && !std::ptr::eq(*value, candidate))
     {
         return None;
     }
-    let schema = local_ref(spec, candidate.get("schema")?)?;
-    if schema["type"] != "string" {
-        return None;
-    }
     candidate["name"].as_str()
+}
+
+fn declares_search(operation: &Value) -> bool {
+    ["operationId", "summary"].into_iter().any(|field| {
+        operation[field]
+            .as_str()
+            .and_then(|text| text.trim().split([' ', '_', '-']).next())
+            .is_some_and(|word| word.eq_ignore_ascii_case("search"))
+    })
 }
 
 fn query_name(name: &str) -> bool {
@@ -498,6 +517,8 @@ fn query_name(name: &str) -> bool {
         "text",
         "keywords",
         "search_term",
+        "search_text",
+        "searchText",
     ]
     .iter()
     .any(|candidate| name.eq_ignore_ascii_case(candidate))
@@ -517,7 +538,13 @@ fn post_binding<'a>(spec: &'a Value, path: &'a Value, operation: &'a Value) -> O
     };
     let name = only.as_str()?;
     let properties = schema["properties"].as_object()?;
-    if !query_name(name) && properties.len() > 1 {
+    if !query_name(name)
+        && properties.iter().any(|(other, schema)| {
+            other != name
+                && local_ref(spec, schema)
+                    .is_none_or(|schema| schema["type"] == "string" || schema.get("type").is_none())
+        })
+    {
         return None;
     }
     let candidate = local_ref(spec, schema["properties"].get(name)?)?;

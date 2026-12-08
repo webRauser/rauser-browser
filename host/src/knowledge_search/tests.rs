@@ -149,8 +149,15 @@ fn discovery_resolves_relative_server_base_paths_and_level_overrides() {
         Binding::discover(&spec, scoped.clone()).unwrap().url,
         scoped.as_str()
     );
+    spec["servers"] = json!([{"url": "/api/v1/"}]);
+    assert_eq!(Binding::discover(&spec, scoped.clone()), Err(UNSUPPORTED));
+    let exact = endpoint("http://127.0.0.1:3000/api/v1//search").unwrap();
+    assert_eq!(
+        Binding::discover(&spec, exact.clone()).unwrap().url,
+        exact.as_str()
+    );
     spec["paths"]["/search"]["servers"] = json!([{"url": "/alternate"}]);
-    assert_eq!(Binding::discover(&spec, scoped), Err(UNSUPPORTED));
+    assert_eq!(Binding::discover(&spec, exact), Err(UNSUPPORTED));
     spec["paths"]["/search"]["post"]["servers"] = json!([{"url": "https://another.example.test"}]);
     assert_eq!(
         Binding::discover(&spec, endpoint(URL).unwrap()),
@@ -173,8 +180,38 @@ fn get_chooses_the_search_parameter_independently_of_requiredness() {
             .query_field,
         "q"
     );
-    spec["paths"]["/search"]["get"]["parameters"][1]["name"] = json!("search");
+    spec["paths"]["/search"]["get"]["parameters"][1]["name"] = json!("keywords");
+    spec["paths"]["/search"]["get"]["parameters"][1]["schema"]["type"] = json!("array");
+    assert_eq!(
+        Binding::discover(&spec, target.clone())
+            .unwrap()
+            .query_field,
+        "q"
+    );
+    spec["paths"]["/search"]["get"]["parameters"][1]["schema"]["type"] = json!("string");
     assert_eq!(Binding::discover(&spec, target), Err(UNSUPPORTED));
+}
+
+#[test]
+fn documented_search_accepts_a_unique_custom_string_with_numeric_options() {
+    let get = json!({"openapi": "3.0.3", "paths": {"/search": {"get": {"summary": "Search documents", "parameters": [
+        {"name": "needle", "in": "query", "required": true, "schema": {"type": "string"}},
+        {"name": "limit", "in": "query", "schema": {"type": "integer"}}
+    ] } } } });
+    let target = endpoint(URL).unwrap();
+    assert_eq!(
+        Binding::discover(&get, target.clone()).unwrap().query_field,
+        "needle"
+    );
+    let mut post = post_spec();
+    post["components"]["schemas"]["Query"]["required"] = json!(["needle"]);
+    post["components"]["schemas"]["Query"]["properties"] = json!({
+        "needle": {"type":"string"}, "limit": {"type":"integer"}
+    });
+    assert_eq!(
+        Binding::discover(&post, target).unwrap().query_field,
+        "needle"
+    );
 }
 
 #[test]
