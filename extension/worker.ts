@@ -2101,7 +2101,11 @@ function isWorkerRequest(value: unknown): value is WorkerRequest {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id ||
-      !TRUSTED_PAGES.some((page) => sender.url === chrome.runtime.getURL(page))) {
+      !TRUSTED_PAGES.some((page) => {
+        const url = chrome.runtime.getURL(page);
+        // Settings fragments select sections or carry one-time review links within the same document.
+        return sender.url === url || (page === "options.html" && sender.url?.startsWith(`${url}#`));
+      })) {
     return false;
   }
   if (!isWorkerRequest(message)) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { a11yBrowser } from "../../../scripts/a11y-browser.mjs";
-import { ORIGIN, PAGE_URL, audit, installChrome, routeFixturePages } from "./fixture.mjs";
+import { ORIGIN, PAGE_URL, audit, focused, installChrome, routeFixturePages } from "./fixture.mjs";
 
 const FIRST = "00000000-0000-4000-8000-000000000001";
 const SECOND = "00000000-0000-4000-8000-000000000002";
@@ -109,7 +109,7 @@ test("Settings connects a URL and Workspace uses it independently of saved summa
   const browser = await a11yBrowser(t);
   if (!browser) return;
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 1200, height: 830 }, serviceWorkers: "block" });
+  const context = await browser.newContext({ viewport: { width: 1024, height: 900 }, serviceWorkers: "block" });
   await routeFixturePages(t, context);
   const settings = await context.newPage();
   const fixtureConfig = { state: "configured", runs: [], pageUrl: PAGE_URL };
@@ -117,6 +117,12 @@ test("Settings connects a URL and Workspace uses it independently of saved summa
   await settings.addInitScript(installChrome, { ...fixtureConfig, pageName: "options" });
   await settings.goto(ORIGIN + "/options.html#knowledge-base-search");
   const region = settings.getByRole("region", { name: "Knowledge base search" });
+  await region.locator("#knowledge-search-url:enabled").waitFor();
+  await focused(settings, "#knowledge-base-search");
+  assert.equal(await settings.locator('#settings-link-folders[aria-current="page"]').count(), 1);
+  assert.equal(await settings.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+  await settings.keyboard.press("Tab");
+  await focused(settings, "#knowledge-search-url");
   await settings.evaluate(() => { fixture.knowledgeSearchPostRequired = true; });
   await region.getByLabel("Search API URL").fill(url);
   await region.getByRole("button", { name: "Test and connect" }).click();

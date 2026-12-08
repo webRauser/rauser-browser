@@ -35,6 +35,7 @@ class FakeElement {
     if (!this.disabled) this.dispatch("click");
   }
   setAttribute() {}
+  removeAttribute() {}
   scrollIntoView(options) { this.scrolls = [...(this.scrolls ?? []), options]; }
   focus() { FakeElement.focused = this; }
   append(...children) { this.children.push(...children); }
@@ -149,6 +150,16 @@ function install({
     ["diag-count", "p"], ["copy-diagnostics", "button"], ["clear-diagnostics", "button"],
   ]) {
     elements.set(id, new FakeElement(tag));
+  }
+  for (const section of ["capture", "folders", "ai", "tasks", "diagnostics"]) {
+    elements.set(`settings-${section}`, new FakeElement("section"));
+    elements.set(`settings-link-${section}`, new FakeElement("a"));
+  }
+  for (const id of ["settings-skip", "settings-content", "reload-settings", "settings-connection-actions",
+    "choose-capture-folder", "focus-site-address", "go-to-rule-repair", "capture-state", "capture-state-detail", "capture-state-card",
+    "adapter-preview-overview", "adapter-preview-example", "adapter-preview-warning", "maintenance-status",
+    "captured-sites", "add-site", "adapter-rules", "review-reset-adapters", "reset-adapters-confirm", "cancel-reset-adapters", "detected-harnesses"]) {
+    elements.set(id, new FakeElement("div"));
   }
   elements.get("adapter-editor").hidden = true;
   elements.get("adapter-repair").hidden = true;
@@ -297,6 +308,8 @@ async function until(condition, what) {
   }
 }
 
+const captureStateText = () => env.elements.get("capture-state").textContent;
+const captureDetail = () => env.elements.get("capture-state-detail").textContent;
 const statusText = () => env.elements.get("status").textContent;
 const idle = () => !env.elements.get("choose-folder").disabled;
 const nodeText = (node) => [node.textContent, ...(node.children ?? []).map(nodeText)].join(" ");
@@ -310,7 +323,7 @@ function artifactFor(origin, type = "work.item", path = "/items/{id:int}") {
 
 const lastUpdate = () => env.requests.findLast((request) => request.type === "update_config");
 // Each site row is its origin followed by a Remove site button.
-const siteRows = () => env.elements.get("sites-list").children.map((item) => item.children[0]?.textContent ?? item.textContent);
+const siteRows = () => env.elements.get("sites-list").children.map((item) => item.querySelectorAll("span")[0]?.textContent ?? item.textContent);
 
 test("settings inspect and clear local page patterns without saving configuration", async () => {
   const origin = "https://patterns.example";
@@ -364,8 +377,7 @@ test("pattern controls report worker failures and remain usable during host repa
 async function openSettings({ connected = true } = {}) {
   loads += 1;
   await import(`../dist/options.js?load=${loads}`);
-  await until(() => (idle() || !connected) && !statusText().startsWith("Connecting"),
-    "the settings page to load");
+  await until(() => connected ? idle() : statusText() !== "", "the settings page to load");
   // A connected page then reads the agent.env names without holding the page busy.
   if (connected) await until(() => env.elements.get("agent-env-names").textContent !== "", "the agent.env names");
 }
@@ -524,7 +536,7 @@ async function saveOpenAdapter(what) {
   await until(() => env.revision > before && idle(), what);
 }
 
-test("the header names the host build and flags one from another commit", async () => {
+test("build information names the host build and flags one from another commit", async () => {
   install({ host: { hello: () => ({
     type: "hello_result", host_version: "0.1.0+0123456789ab", configured: true, config_issue: null,
   }) } });
@@ -675,14 +687,14 @@ test("removing the last site turns capture off and never removes a Chrome permis
 test("resume capture saves capture_enabled true", async () => {
   const state = install({ adapters: [artifactFor(SITE.origin)], captureEnabled: false });
   await openSettings();
-  assert.match(statusText(), /^Capture is paused\./);
+  assert.equal(captureStateText(), "Capture paused");
   assert.equal(env.elements.get("pause-capture").disabled, true);
   assert.equal(env.elements.get("resume-capture").disabled, false);
   env.elements.get("resume-capture").click();
   await until(() => state.config.capture_enabled === true && idle(), "capture to resume");
   assert.equal(lastUpdate().config.capture_enabled, true);
   assert.deepEqual(lastUpdate().config.adapters, state.config.adapters);
-  assert.match(statusText(), /Capturing on sites with adapters\./);
+  assert.equal(captureStateText(), "Capture on · 1 site");
   assert.equal(env.elements.get("resume-capture").disabled, true);
 });
 
@@ -690,7 +702,7 @@ test("Resume capture is shown only while a finished setup is paused", async () =
   install({ adapters: [artifactFor(SITE.origin)], captureEnabled: false });
   await openSettings();
   assert.equal(env.elements.get("resume-capture").hidden, false);
-  assert.match(statusText(), /Click Resume capture to turn it back on\./);
+  assert.match(captureDetail(), /Resume to record matching visits/);
 
   install({ adapters: [artifactFor(SITE.origin)], captureEnabled: true });
   await openSettings();
@@ -711,7 +723,7 @@ test("Resume capture waits for an invalid adapter policy to be repaired", async 
   });
   await openSettings();
   assert.equal(env.elements.get("resume-capture").hidden, true);
-  assert.match(statusText(), /unsupported adapter format 2/);
+  assert.match(captureDetail(), /unsupported adapter format 2/);
 });
 
 test("capturePaused tells a paused setup apart from an unfinished one", async () => {
@@ -839,7 +851,7 @@ test("adapter policy problems and overlap warnings are visible in settings", asy
     },
   });
   await openSettings();
-  assert.match(statusText(), /unsupported adapter format 2/);
+  assert.match(captureDetail(), /unsupported adapter format 2/);
   assert.equal(env.elements.get("pause-capture").disabled, false);
 
   install({
@@ -854,7 +866,7 @@ test("adapter policy problems and overlap warnings are visible in settings", asy
     },
   });
   await openSettings();
-  assert.match(statusText(), /1 adapter rule overlap needs review/);
+  assert.equal(env.elements.get("adapter-overlaps").children.length, 1);
 });
 
 const JIRA_MODAL = {
@@ -873,7 +885,7 @@ test("a strip_params entry an adapter reads is shown with a one-click fix", asyn
   const notices = env.elements.get("strip-conflicts");
   assert.match(nodeText(notices), /selectedIssue/);
   assert.match(nodeText(notices), /jira\.issue on https:\/\/acme\.atlassian\.net/);
-  assert.match(statusText(), /tracking-parameter entr/i);
+  assert.match(nodeText(notices), /tracking-parameter entr/i);
   const [fix] = notices.querySelectorAll("button");
   assert.equal(fix.textContent, "Stop stripping selectedIssue");
   assert.equal(fix.disabled, false);
@@ -1102,13 +1114,14 @@ test("an unsupported adapter document can be removed without blocking unrelated 
   assert.equal(env.elements.get("pause-capture").disabled, false);
   assert.equal(env.elements.get("choose-folder").disabled, false);
   assert.equal(env.elements.get("detect-harnesses").disabled, false);
-  assert.equal(env.elements.get("reset-adapters").disabled, false);
+  assert.equal(env.elements.get("review-reset-adapters").disabled, false);
 
   env.elements.get("pause-capture").click();
   await until(() => state.config.capture_enabled === false && idle(), "capture to pause");
   assert.equal(state.config.adapters.format, 2);
-  assert.equal(env.elements.get("reset-adapters").disabled, false);
+  assert.equal(env.elements.get("review-reset-adapters").disabled, false);
 
+  env.elements.get("review-reset-adapters").click();
   env.elements.get("reset-adapters").click();
 
   await until(() => state.config.adapters.format === 1 && idle(), "the adapter reset");
@@ -1144,8 +1157,9 @@ test("resetting a host-only adapter key on an empty document clears the key befo
   });
   await openSettings();
   assert.equal(state.config.capture_enabled, true);
-  assert.equal(env.elements.get("reset-adapters").disabled, false);
+  assert.equal(env.elements.get("review-reset-adapters").disabled, false);
 
+  env.elements.get("review-reset-adapters").click();
   env.elements.get("reset-adapters").click();
   await until(() => idle() && state.requests.some((request) => request.type === "update_config"),
     "the adapter reset");
@@ -1168,6 +1182,7 @@ test("an adapter reset that leaves the issue in place does not report success", 
     },
   });
   await openSettings();
+  env.elements.get("review-reset-adapters").click();
   env.elements.get("reset-adapters").click();
   await until(() => idle() && state.requests.some((request) => request.type === "update_config"),
     "the adapter reset");
@@ -1260,7 +1275,7 @@ test("a Google Workspace bundle reviews and saves its file kinds in one update",
   const gallery = env.elements.get("starter-gallery");
   const siteButton = gallery.querySelectorAll("button").find((button) => button.dataset.siteBundle === "true");
   assert.equal(siteButton.textContent, "Review whole site (5 kinds)…");
-  assert.equal(gallery.children.filter((child) => child.tagName === "ARTICLE").length, 1);
+  assert.equal(gallery.children[0].children.filter((child) => child.tagName === "ARTICLE").length, 1);
   siteButton.click();
   const review = env.elements.get("site-bundle-review");
   const boxes = review.querySelectorAll("input");
@@ -1391,40 +1406,14 @@ test("a missing starter offer cannot become available when scope changes", async
   assert.equal(pullRequest.disabled, true);
 });
 
-test("the gallery hint names the first three families and counts the rest", async () => {
+test("the gallery gives a few examples from the current starter catalog", async () => {
   install();
   await openSettings();
   const hint = nodeText(env.elements.get("starter-gallery")).trim();
 
-  // Built from the real STARTER_FAMILIES data in catalog order, so a new
-  // family changes N rather than breaking a literal list (coordinator copy,
-  // 2026-11-05: the first three families, then "or one of N more").
   const names = starterFamilies().map((family) => family.display_name);
-  assert.ok(names.length > 3, "the gallery has more than three families");
-  assert.equal(
-    hint,
-    `Enter an ${names.slice(0, 3).join(", ")} or one of ${names.length - 3} more work tools' site addresses above to see starter drafts.`,
-  );
-
-  // Today's first three families, pinned by name.
-  assert.deepEqual(names.slice(0, 3), ["Atlassian Cloud (Jira or Confluence)", "SharePoint/OneDrive", "GitHub"]);
-});
-
-test("the gallery hint names a fourth family rather than counting \"1 more\"", async (t) => {
-  // With exactly four families, "or one of 1 more work tools'" names one
-  // tool by count; naming it is shorter and reads right.
-  const four = starterFamilies().slice(0, 4);
-  setStarterFamiliesForTest(four);
-  t.after(() => setStarterFamiliesForTest(null));
-  install();
-  await openSettings();
-  const hint = nodeText(env.elements.get("starter-gallery")).trim();
-  const names = four.map((family) => family.display_name);
-  assert.equal(
-    hint,
-    `Enter an ${names.slice(0, 3).join(", ")}, or ${names[3]} site address above to see starter drafts.`,
-  );
-  assert.doesNotMatch(hint, /1 more/);
+  for (const example of names.slice(0, 3)) assert.ok(hint.includes(example), example);
+  assert.ok(!hint.includes(names[3]), "the hint stays short as the catalog grows");
 });
 
 test("gallery cards say whether each starter is certified", async () => {
@@ -1565,6 +1554,8 @@ test("adapter workspace names overlaps and highlights a matching safety probe", 
 
   const [edit] = env.elements.get("adapter-list").querySelectorAll("button");
   edit.click();
+  assert.equal(env.elements.get("adapter-preview-overview").hidden, false);
+  assert.match(env.elements.get("adapter-preview-warning").textContent, /non-artifact probe matches/);
   assert.match(nodeText(env.elements.get("adapter-preview")), /fixed non-artifact probe matches/);
   assert.match(nodeText(env.elements.get("adapter-preview")), /https:\/\/a\.com\/search\?q=x — Matches work\.search/);
 });
@@ -1633,7 +1624,7 @@ test("a starter's declared container-first overlap is not listed for review, and
   const edited = { ...app, match: [app.match[0], { path: "/{_}/app/{app:name}/{*}" }] };
   settingsWith([edited, dashboard]);
   await openSettings();
-  assert.match(statusText(), /1 adapter rule overlap needs review/);
+  assert.equal(env.elements.get("adapter-overlaps").children.length, 1);
   assert.match(nodeText(env.elements.get("adapter-overlaps")), /rule 2 may overlap .* rule 1; .* wins/);
   // Edited or not, the pair keeps apps first: the move stays held.
   assert.equal(buttons()[2].disabled, true, "edited apps cannot move below dashboards");
@@ -1777,7 +1768,7 @@ test("a kept config with a folder issue needs a new folder pick, which repairs i
 
   env.elements.get("choose-folder").click();
   await until(() => state.config.storage?.root === "/vault" && idle(), "the repair to be saved");
-  assert.match(statusText(), /^Capturing on sites with adapters\./);
+  assert.equal(captureStateText(), "Capture on · 1 site");
   assert.deepEqual(state.config.adapters.artifacts.map((adapter) => adapter.origin), [SITE.origin]);
   assert.equal(env.elements.get("new-adapter").disabled, false);
 });
@@ -1815,7 +1806,7 @@ test("choosing a folder saves it at once, leaving adapters and capture as they w
   assert.equal(state.config.capture_enabled, false);
   assert.deepEqual(state.config.adapters.artifacts, []);
   assert.equal(env.elements.get("folder-path").textContent, "/vault");
-  assert.match(statusText(), /^No site has an adapter yet\./);
+  assert.equal(captureStateText(), "No capture sites yet");
 });
 
 test("a policy change while the picker is open does not overwrite its canceled outcome", async () => {
@@ -1834,7 +1825,7 @@ test("a policy change while the picker is open does not overwrite its canceled o
   await openSettings();
   const reads = () => state.requests.filter((request) => request.type === "get_config").length;
   const before = reads();
-  env.elements.get("choose-folder").click();
+  env.elements.get("choose-capture-folder").click();
   await until(() => reads() > before && idle(), "the deferred background reload");
   assert.equal(statusText(), "Folder selection was canceled. No settings were changed.");
   assert.equal(env.elements.get("folder-path").textContent, "None selected");
@@ -1880,7 +1871,7 @@ test("a host restart drops a folder selection only the old host knew", async () 
   });
   state.config = { ...state.config, storage: null };
   await openSettings();
-  env.elements.get("choose-folder").click();
+  env.elements.get("choose-capture-folder").click();
   await until(() => statusText() === "could not save configuration" && idle(), "the folder pick");
   assert.equal(env.elements.get("folder-path").textContent, "/vault");
 
@@ -1888,7 +1879,7 @@ test("a host restart drops a folder selection only the old host knew", async () 
   assert.match(statusText(), /Choose the folder again/);
   assert.equal(env.elements.get("folder-path").textContent, "None selected");
 
-  env.elements.get("choose-folder").click();
+  env.elements.get("choose-capture-folder").click();
   await until(() => state.config.storage?.root === "/vault" && idle(), "the second folder pick to be saved");
   typeSite("https://a.com");
   env.elements.get("new-adapter").click();
@@ -1906,7 +1897,7 @@ test("a folder selection the host did not save is saved with the next adapter", 
   });
   state.config = { ...state.config, storage: null };
   await openSettings();
-  env.elements.get("choose-folder").click();
+  env.elements.get("choose-capture-folder").click();
   await until(() => statusText() === "could not save configuration" && idle(), "the folder pick");
   typeSite("https://a.com");
   env.elements.get("new-adapter").click();
@@ -1966,6 +1957,7 @@ test("choosing a knowledge base folder saves it with its own token", async () =>
         : null,
     },
   });
+  location.hash = "#folders";
   await openSettings();
   assert.equal(env.elements.get("kb-path").textContent, "Same as the home folder (/vault)");
   assert.equal(env.elements.get("kb-use-notes").disabled, true);
@@ -2052,6 +2044,7 @@ test("detect lists both harnesses with versions and Test sends set_up_harness", 
       },
     },
   });
+  location.hash = "#ai";
   await openSettings();
   assert.equal(env.elements.get("harness-timeout").value, "10");
   assert.equal(env.elements.get("test-harness").disabled, true, "Test needs a detected harness");
@@ -2086,6 +2079,7 @@ test("a run time limit outside 1 to 60 minutes is not sent", async () => {
   const state = install({
     host: { discover_harnesses: () => ({ type: "harnesses_discovered", harnesses: [CODEX_FOUND, CLAUDE_FOUND] }) },
   });
+  location.hash = "#ai";
   await openSettings();
   env.elements.get("detect-harnesses").click();
   await until(() => !env.elements.get("test-harness").disabled, "Test and use to become available");
@@ -2134,6 +2128,7 @@ test("reveal agent.env sends open_path agent_env", async () => {
   const state = install({
     host: { open_path: () => ({ type: "path_opened" }) },
   });
+  location.hash = "#ai";
   await openSettings();
   await until(() => !env.elements.get("reveal-agent-env").disabled, "Reveal to become available");
   state.requests.length = 0;
@@ -2150,6 +2145,7 @@ test("reveal agent.env sends open_path agent_env", async () => {
 
 test("vocabulary edits save through update_config", async () => {
   const state = install();
+  location.hash = "#ai";
   await openSettings();
   assert.equal(env.elements.get("vocab-types").value, "report");
   assert.equal(env.elements.get("vocab-categories").value, "news");
@@ -2182,6 +2178,7 @@ test("autoSummarySettingsLoadFromConfig", async () => {
 
 test("autoSummarySettingsSaveInUpdateConfig", async () => {
   const state = install();
+  location.hash = "#ai";
   await openSettings();
   assert.equal(env.elements.get("auto-summary-enabled").checked, true);
   assert.equal(env.elements.get("auto-summary-dwell").value, "0");
@@ -2201,6 +2198,7 @@ test("autoSummarySettingsSaveInUpdateConfig", async () => {
 
 test("an auto-summary wait outside 0 to 3600 whole seconds is not sent", async () => {
   const state = install();
+  location.hash = "#ai";
   await openSettings();
   for (const value of ["-1", "3601", "1.5", "soon", ""]) {
     env.elements.get("auto-summary-dwell").value = value;
@@ -2225,6 +2223,7 @@ test("dwellInputDisabledWhenAutoSummaryOff", async () => {
 
 test("an empty vocabulary list is not sent", async () => {
   const state = install();
+  location.hash = "#ai";
   await openSettings();
   env.elements.get("vocab-categories").value = " \n \n";
   env.elements.get("vocab-categories").dispatch("input");
@@ -2237,6 +2236,7 @@ test("service_unavailable shows setup instructions", async () => {
   const { SERVICE_SETUP_INSTRUCTIONS } = await import("../dist/agent.js");
   const down = () => ({ type: "error", code: "service_unavailable", message: SERVICE_DOWN });
   install({ host: { get_agent_env: down, discover_harnesses: down } });
+  location.hash = "#ai";
   await openSettings();
   const harnessState = () => env.elements.get("harness-state").textContent;
   await until(() => harnessState().includes(SERVICE_DOWN), "the listing's setup instructions");
@@ -2247,6 +2247,7 @@ test("service_unavailable shows setup instructions", async () => {
   assert.ok(harnessState().startsWith(SERVICE_SETUP_INSTRUCTIONS));
   // Other errors are not service setup problems.
   install({ host: { discover_harnesses: () => ({ type: "error", code: "internal", message: "boom" }) } });
+  location.hash = "#ai";
   await openSettings();
   env.elements.get("detect-harnesses").click();
   await until(() => idle() && /Could not detect harnesses: boom/.test(statusText()), "detect to fail");
@@ -2271,11 +2272,12 @@ test("settings shows the exact setup warning", async () => {
 test("manual artifact refresh reports unowned path conflicts", async () => {
   const state = install();
   await openSettings();
+  const result = env.elements.get("maintenance-status");
   env.elements.get("refresh-artifacts").click();
-  await until(() => statusText().startsWith("Artifact files updated"), "artifact refresh");
-  assert.match(statusText(), /2 written, 3 already current/);
-  assert.match(statusText(), /1 unowned path conflict remains/);
-  assert.match(statusText(), /artifacts\/work\/item\.md/);
+  await until(() => result.textContent.startsWith("Artifact files updated"), "artifact refresh");
+  assert.match(result.textContent, /2 written, 3 already current/);
+  assert.match(result.textContent, /1 unowned path conflict remains/);
+  assert.match(result.textContent, /artifacts\/work\/item\.md/);
   assert.equal(state.requests.at(-1).type, "refresh_artifacts");
 });
 
@@ -2739,9 +2741,10 @@ for (const { name, response } of ADAPTER_REPAIR_CASES) {
       : { ...response, revision: String(current.revision), config: current.config, adapter_issue: null },
     } });
     await openSettings();
-    assert.match(statusText(), /adapter configuration is invalid/);
+    assert.match(captureDetail(), /adapter configuration is invalid/);
     assert.doesNotMatch(statusText(), /protocol response is invalid|Native host unavailable/);
-    assert.equal(env.elements.get("reset-adapters").disabled, false);
+    assert.equal(env.elements.get("review-reset-adapters").disabled, false);
+    env.elements.get("review-reset-adapters").click();
     env.elements.get("reset-adapters").click();
     await until(() => state.config.adapters.format === 1 &&
       state.config.adapters.artifacts.length === 0 && idle(), "repair reset");
@@ -2773,8 +2776,7 @@ test("a stale starter adapter offers Update to current rules; an up-to-date one 
   await openSettings();
   assert.equal(updateButtons().length, 1);
   const [card] = env.elements.get("adapter-list").children;
-  const actions = card.children.find((child) => child.className === "adapter-actions");
-  assert.deepEqual(actions.children.slice(0, 2).map((button) => button.textContent),
+  assert.deepEqual(card.querySelectorAll("button").slice(0, 2).map((button) => button.textContent),
     ["Edit and preview", "Update to current rules"]);
 
   install({ adapters: [{ ...staleOneDrive(), match: CURRENT_SHAREPOINT_RULES }] });
@@ -2865,7 +2867,7 @@ test("a handed-off rule from the current update opens Update to current rules, a
   assert.equal(env.elements.get("adapter-editor-heading").textContent, "Update sharepoint.doc to current rules");
   assert.deepEqual(JSON.parse(env.elements.get("adapter-json").value), updatedOneDrive(staleOneDrive()));
   assert.match(nodeText(env.elements.get("adapter-editor-review")), /Replaces 3 rules with 3 rules from the current OneDrive for work documents starter:/);
-  assert.deepEqual(state.replaced, ["/options.html"], "the hash is cleared so a reload does not reopen it");
+  assert.deepEqual(state.replaced, ["#capture"], "the hash is cleared so a reload does not reopen it");
   assert.equal(updateRequests().length, 0, "nothing saves on load");
   env.elements.get("cancel-adapter").click();
   assert.equal(env.elements.get("adapter-editor").hidden, true);
@@ -2912,7 +2914,7 @@ test("a stale or crafted hand-off is refused with a plain message and saves noth
   await openSettings();
   assert.equal(statusText(), "This site's rules changed since the panel offered this. Open the panel on the page again.");
   assert.equal(env.elements.get("adapter-editor").hidden, true);
-  assert.deepEqual(state.replaced, ["/options.html"]);
+  assert.deepEqual(state.replaced, ["#capture"]);
   // The rule is already present, or is not in the starter catalog.
   for (const rule of [narrowedSharePoint().match[0], { path: "/anything/{*}" }]) {
     installReview([narrowedSharePoint()], reviewHash(narrowedSharePoint(), rule));
@@ -2984,6 +2986,6 @@ test("the run time limit hint says tasks get at least 30 minutes", () => {
   // (TASK_MIN_TIMEOUT_SECS), so the hint must not claim every run stops here.
   const html = readFileSync(new URL("../options.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const field = html.slice(html.indexOf('for="harness-timeout"'), html.indexOf("</small>", html.indexOf('for="harness-timeout"')));
-  assert.match(field, /A summary run that takes longer is stopped/);
-  assert.match(field, /task bar runs for at least 30 minutes/);
+  assert.match(field, /Summary time limit/);
+  assert.match(field, /Tasks have a time limit of at least 30 minutes/);
 });

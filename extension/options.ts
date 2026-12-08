@@ -11,7 +11,6 @@ import {
   captureStateText,
   describe,
   element,
-  setupProblem,
   siteOrigins,
   withConfigMutationLock,
   worker,
@@ -83,6 +82,50 @@ const hostBuild = element<HTMLSpanElement>("host-build");
 
 let hostVersion: string | null = null;
 
+const settingsSections = ["capture", "folders", "ai", "tasks", "diagnostics"] as const;
+type SettingsSection = typeof settingsSections[number];
+const settingsFeedback = new Map<SettingsSection | "all", { message: string; warning: boolean }>();
+
+function currentSettingsSection(): SettingsSection {
+  if (location.hash === "#knowledge-base-search") return "folders";
+  return settingsSections.find((section) => location.hash === `#${section}`) ?? "capture";
+}
+
+function showSettingsSection(moveFocus = false): void {
+  // Unrecognized fragments, including the panel's one-time review links,
+  // land with the capture controls. Their payload is handled after load.
+  const selected = currentSettingsSection();
+  for (const section of settingsSections) {
+    const current = section === selected;
+    element(`settings-${section}`).hidden = !current;
+    const link = element(`settings-link-${section}`);
+    if (current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  renderFeedback();
+  if (location.hash === "#knowledge-base-search") {
+    element("knowledge-base-search").focus();
+    return;
+  }
+  if (moveFocus) {
+    if (selected === "capture" && revealDraftOnCapture) {
+      revealDraftOnCapture = false;
+      focusAdapterEditor();
+      return;
+    }
+    window.scrollTo(0, 0);
+    element(`settings-${selected}-heading`).focus({ preventScroll: true });
+  }
+}
+
+showSettingsSection();
+window.addEventListener("hashchange", () => showSettingsSection(true));
+element("settings-skip").addEventListener("click", (event) => {
+  event.preventDefault();
+  element("settings-content").focus();
+});
+element("reload-settings").addEventListener("click", () => location.reload());
+
 function showHostBuild(version: string): void {
   hostVersion = version;
   hostBuild.textContent = hostBuildText(buildId.textContent ?? "", version);
@@ -94,6 +137,13 @@ const addTaskFolder = element<HTMLButtonElement>("add-task-folder");
 let taskFoldersRevision: string | null = null;
 let folderListSeq = 0;
 const chooseFolderButton = element<HTMLButtonElement>("choose-folder");
+const chooseCaptureFolderButton = element<HTMLButtonElement>("choose-capture-folder");
+const focusSiteAddressButton = element<HTMLButtonElement>("focus-site-address");
+const goToRuleRepairButton = element<HTMLButtonElement>("go-to-rule-repair");
+const captureState = element<HTMLHeadingElement>("capture-state");
+const captureStateDetail = element<HTMLParagraphElement>("capture-state-detail");
+const capturedSites = element("captured-sites");
+const adapterRules = element("adapter-rules");
 const siteOrigin = element<HTMLInputElement>("site-origin");
 const pauseButton = element<HTMLButtonElement>("pause-capture");
 const resumeButton = element<HTMLButtonElement>("resume-capture");
@@ -102,7 +152,10 @@ const adapterOverlaps = element<HTMLDivElement>("adapter-overlaps");
 const stripConflicts = element<HTMLDivElement>("strip-conflicts");
 const adapterList = element<HTMLDivElement>("adapter-list");
 const newAdapterButton = element<HTMLButtonElement>("new-adapter");
+const reviewResetAdaptersButton = element<HTMLButtonElement>("review-reset-adapters");
+const resetAdaptersConfirmation = element("reset-adapters-confirm");
 const resetAdaptersButton = element<HTMLButtonElement>("reset-adapters");
+let reviewedResetRevision: string | null = null;
 const refreshArtifactsButton = element<HTMLButtonElement>("refresh-artifacts");
 const starterGallery = element<HTMLDivElement>("starter-gallery");
 const adapterEditor = element<HTMLDivElement>("adapter-editor");
@@ -111,6 +164,9 @@ const adapterEditorReview = element<HTMLDivElement>("adapter-editor-review");
 const siteBundleReview = element<HTMLDivElement>("site-bundle-review");
 const adapterTechnicalReview = element<HTMLDivElement>("adapter-technical-review");
 const adapterTechnicalPreview = element<HTMLDivElement>("adapter-technical-preview");
+const adapterPreviewOverview = element("adapter-preview-overview");
+const adapterPreviewExample = element("adapter-preview-example");
+const adapterPreviewWarning = element("adapter-preview-warning");
 const adapterJson = element<HTMLTextAreaElement>("adapter-json");
 const adapterValidation = element<HTMLOutputElement>("adapter-validation");
 const adapterPreviewUrl = element<HTMLInputElement>("adapter-preview-url");
@@ -137,7 +193,7 @@ const autoSummaryEnabled = element<HTMLInputElement>("auto-summary-enabled");
 const autoSummaryDwell = element<HTMLInputElement>("auto-summary-dwell");
 const saveAutoSummaryButton = element<HTMLButtonElement>("save-auto-summary");
 
-let picker: { path: string; token: string } | null = null;
+let picker: { path: string; token: string; section: "capture" | "folders" } | null = null;
 let busy = false;
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 // What Detect harnesses last found. Test and use names one harness, and the
@@ -150,6 +206,7 @@ let vocabularyEdited = false;
 let autoSummaryEdited = false;
 // Setup instructions while the last service request found no service.
 let serviceProblem: string | null = null;
+let settingsLoadFailed = false;
 type AdapterEdit =
   // starterUpdate: opened by Update to current rules.
   // linkContainers: the GitHub repositories starter, whose save also links
@@ -163,6 +220,7 @@ type AdapterEdit =
 
 let adapterEdit: AdapterEdit | null = null;
 let adapterOpener: HTMLElement | null = null;
+let revealDraftOnCapture = false;
 // Until the user types in a family's scope field, its typed text follows the
 // configured scope values for that origin (as GitHub's organization field
 // always has). Keyed by origin, since two scoped origins can sit in the
@@ -183,9 +241,9 @@ const session = new ConfigSession(renderConfig, () => {
 // Assigned once the session exists; the session's first change can come first.
 const refreshKnowledgeSearch = knowledgeSearchSettings(session.host);
 let adoptedState: AdoptedStateControls | null = null;
-adoptedState = new AdoptedStateControls(session, show);
+adoptedState = new AdoptedStateControls(session, showCapture);
 let adapterRepair: AdapterRepairControls | null = null;
-adapterRepair = new AdapterRepairControls(session, show, () => busy, (value) => {
+adapterRepair = new AdapterRepairControls(session, showCapture, () => busy, (value) => {
   busy = value;
   updateControls();
 });
@@ -195,7 +253,7 @@ commandSettings = new TaskCommandSettingsControls(session, () => busy, (value) =
   updateControls();
 });
 
-// The header names the host process that answered. Another one, possibly
+// The build information names the host process that answered. Another one, possibly
 // from a rebuilt binary, starts on the next call after it exits.
 session.host.onHostExit(() => { hostBuild.textContent = ""; });
 session.host.onHostRestart(() => {
@@ -207,45 +265,85 @@ session.host.onHostRestart(() => {
 // it, so the folder must be chosen again.
 session.host.onHostExit(() => {
   if (picker === null) return;
+  const { section } = picker;
   picker = null;
   renderConfig();
-  show("The native host restarted, so the folder selection was lost. Choose the folder again.", true);
+  show(section, "The native host restarted, so the folder selection was lost. Choose the folder again.", true);
 });
 
 harnessWarning.textContent = SETUP_WARNING;
 
-function show(message: string, warning = false): void {
-  status.textContent = message;
-  status.classList.toggle("warning", warning);
+function renderFeedback(): void {
+  const feedback = settingsFeedback.get("all") ?? settingsFeedback.get(currentSettingsSection());
+  const text = feedback?.message ?? "";
+  if (status.textContent !== text) status.textContent = text;
+  status.classList.toggle("warning", feedback?.warning === true);
+}
+
+function show(section: SettingsSection | "all", message: string, warning = false): void {
+  if (message) settingsFeedback.set(section, { message, warning });
+  else settingsFeedback.delete(section);
+  renderFeedback();
+}
+
+function showCapture(message: string, warning = false): void {
+  show("capture", message, warning);
+}
+
+function showAgent(message: string, warning = false): void {
+  show("ai", message, warning);
 }
 
 function showConfigState(): void {
+  show("all", session.configIssue ? `The host configuration needs repair: ${session.configIssue}` : "", true);
+}
+
+function showLoadFailure(message: string): void {
+  settingsLoadFailed = true;
+  element("settings-connection-actions").hidden = false;
+  element("capture-state-card").hidden = true;
+  element("add-site").hidden = true;
+  show("all", message, true);
+}
+
+function renderCaptureState(siteCount: number, needsFolder: boolean, pending: boolean): void {
   const config = session.config;
-  const policyIssue = session.configIssue ?? session.adapterIssue;
-  const problem = setupProblem(config, policyIssue);
-  const stripCount = config ? stripParamConflicts(config.strip_params, config.adapters).length : 0;
-  const overlapCount = shownOverlaps(config).length;
-  if (policyIssue) show(problem!, true);
-  else if (problem) show(`${problem} Choose a folder, then add an adapter for each site you want logged.`);
-  else if (!config) return;
-  else if (!siteOrigins(config.adapters).length) {
-    show("No site has an adapter yet. Enter a site address, then save a starter or add an adapter to start capturing.");
+  let label: string;
+  let detail = "";
+  let state = "";
+  if (!session.connected) {
+    label = settingsLoadFailed || config ? "Capture unavailable" : `Connecting to ${APP_NAME}…`;
+  } else if (session.configIssue) {
+    label = "Settings need repair";
+    detail = "Choose the home folder again to repair its storage settings.";
+    state = "warning";
+  } else if (session.adapterIssue) {
+    label = "Capture rules need repair";
+    detail = session.adapterIssue;
+    state = "warning";
+  } else if (needsFolder) {
+    label = "Choose a home folder";
+    detail = `Choose where ${APP_NAME} saves notes, logs, artifacts, summaries, and Stash entries.`;
+    state = "setup";
+  } else if (pending) {
+    label = "Capture paused locally";
+    detail = "Finish saving the pause to the host.";
+    state = "warning";
+  } else if (siteCount === 0) {
+    label = "No capture sites yet";
+    detail = "Review rules for a site to start recording matching visits.";
+    state = "setup";
+  } else if (config?.capture_enabled) {
+    label = `Capture on · ${siteCount} ${siteCount === 1 ? "site" : "sites"}`;
+    detail = "Pausing keeps saved notes, summaries, and history.";
+    state = "on";
+  } else {
+    label = "Capture paused";
+    detail = "Resume to record matching visits on your configured sites.";
   }
-  else if (stripCount) {
-    show(
-      `${captureStateText(config)} ${stripCount} tracking-parameter entr${stripCount === 1 ? "y strips a parameter" : "ies strip parameters"} an adapter reads; see Artifact adapters.`,
-      true,
-    );
-  }
-  else if (overlapCount) {
-    const count = overlapCount;
-    show(
-      `${captureStateText(config)} ${count} adapter rule overlap${count === 1 ? " needs" : "s need"} review. The earlier configured rule wins.`,
-      true,
-    );
-  }
-  else if (capturePaused(config, null)) show("Capture is paused. Click Resume capture to turn it back on.");
-  else show(captureStateText(config));
+  if (captureState.textContent !== label) captureState.textContent = label;
+  if (captureStateDetail.textContent !== detail) captureStateDetail.textContent = detail;
+  element("capture-state-card").dataset.state = state;
 }
 
 /** The origin the Site address box names, or null until it parses as an
@@ -268,24 +366,43 @@ function updateControls(): void {
   // user replaces the invalid document as one revisioned update.
   const repairing = session.configIssue !== null;
   const repairingAdapters = session.adapterIssue !== null;
+  const config = session.config;
+  const siteCount = config ? siteOrigins(config.adapters).length : 0;
+  const needsFolder = !config?.storage;
+  const pendingPause = session.status?.pause_pending === true && config?.capture_enabled === true;
   chooseFolderButton.disabled = !connected || busy;
+  chooseFolderButton.textContent = repairing ? "Repair home folder…" : needsFolder ? "Choose home folder…" : "Change home folder…";
+  chooseCaptureFolderButton.disabled = chooseFolderButton.disabled;
+  chooseCaptureFolderButton.hidden = !connected || (!needsFolder && !repairing);
+  chooseCaptureFolderButton.textContent = chooseFolderButton.textContent;
+  focusSiteAddressButton.hidden = !connected || repairing || repairingAdapters || needsFolder || siteCount !== 0 || pendingPause;
+  goToRuleRepairButton.hidden = !connected || repairing || !repairingAdapters;
+  goToRuleRepairButton.disabled = busy;
   addTaskFolder.disabled = !connected || busy || repairing || !session.config?.storage;
   element<HTMLButtonElement>("refresh-task-folders").disabled = busy || !connected;
   for (const button of taskFoldersList.querySelectorAll("button")) button.disabled = busy || !connected;
   pauseButton.disabled = !connected || busy || repairing || session.config?.capture_enabled !== true;
+  pauseButton.hidden = !connected || repairing || needsFolder || config?.capture_enabled !== true ||
+    (siteCount === 0 && !repairingAdapters && !pendingPause);
+  pauseButton.textContent = pendingPause ? "Finish pausing capture" : "Pause capture and clear pending visits";
   // The host refuses capture without a home folder, and capture has nothing
   // to record until some site has an adapter.
   resumeButton.disabled = !connected || busy || repairing || repairingAdapters ||
     session.config?.capture_enabled !== false || !session.config.storage ||
     !siteOrigins(session.config.adapters).length;
   // Resume is offered only while a finished setup is paused.
-  resumeButton.hidden = !capturePaused(session.config, session.configIssue ?? session.adapterIssue);
+  resumeButton.hidden = !connected || siteCount === 0 || !capturePaused(config, session.configIssue ?? session.adapterIssue);
+  renderCaptureState(siteCount, needsFolder, pendingPause);
   for (const button of sitesList.querySelectorAll("button")) {
     if (button.dataset.patternControl === "true") continue;
     button.disabled = !connected || busy || repairing || repairingAdapters;
   }
   newAdapterButton.disabled = !connected || busy || repairing || repairingAdapters;
-  resetAdaptersButton.disabled = !connected || busy || repairing || !repairingAdapters;
+  reviewResetAdaptersButton.hidden = !repairingAdapters;
+  reviewResetAdaptersButton.disabled = !connected || busy || repairing || !repairingAdapters;
+  const confirmingReset = repairingAdapters && reviewedResetRevision !== null && reviewedResetRevision === session.revision;
+  resetAdaptersConfirmation.hidden = !confirmingReset;
+  resetAdaptersButton.disabled = reviewResetAdaptersButton.disabled || !confirmingReset;
   refreshArtifactsButton.disabled = !connected || busy || repairing || !session.config?.storage;
   for (const button of stripConflicts.querySelectorAll("button")) {
     button.disabled = !connected || busy || repairing;
@@ -306,6 +423,7 @@ function updateControls(): void {
   detectButton.disabled = !idle || session.configIssue !== null;
   testButton.disabled = !idle || !session.config?.storage || selectedHarness() === null;
   removeHarnessButton.disabled = !idle || !session.config?.agent;
+  removeHarnessButton.hidden = !session.config?.agent;
   revealAgentEnvButton.disabled = !idle;
   saveVocabularyButton.disabled = !idle || session.configIssue !== null;
   saveAutoSummaryButton.disabled = !idle || session.configIssue !== null;
@@ -314,6 +432,7 @@ function updateControls(): void {
   const folderReady = idle && !repairing && !!session.config?.storage;
   chooseKnowledgeBaseButton.disabled = !folderReady;
   knowledgeBaseUseNotesButton.disabled = !folderReady || !session.config?.storage?.knowledge_base_dir;
+  knowledgeBaseUseNotesButton.hidden = !session.config?.storage?.knowledge_base_dir;
   for (const input of harnessList.querySelectorAll<HTMLInputElement>("input")) {
     input.disabled = !idle || input.dataset.ready !== "true";
   }
@@ -357,9 +476,8 @@ function renderAgent(): void {
   const state = [agentStateText(session.agentStatus)];
   if (agent) {
     const minutes = Math.max(1, Math.round(agent.timeout_secs / 60));
-    state.push(`Harness: ${harnessName(agent.harness)} (${agent.binary}), up to ${minutes} minute${minutes === 1 ? "" : "s"} per run.`);
+    state.push(`${harnessName(agent.harness)} · ${minutes}-minute summary limit.`);
   }
-  if (config?.storage?.summaries_dir) state.push(`Summaries folder: ${config.storage.summaries_dir}.`);
   harnessState.textContent = serviceProblem ?? state.join(" ");
   harnessState.classList.toggle("warning", serviceProblem !== null);
   if (!timeoutEdited) timeoutInput.value = String(agent ? Math.max(1, Math.round(agent.timeout_secs / 60)) : 10);
@@ -377,11 +495,7 @@ function renderAgent(): void {
     (storage ? `Same as the home folder (${storage.root})` : "Same as the home folder");
 
   harnessList.replaceChildren();
-  if (!harnesses.length) {
-    const item = document.createElement("li");
-    item.textContent = "Not detected yet.";
-    harnessList.append(item);
-  }
+  element("detected-harnesses").hidden = harnesses.length === 0;
   for (const [index, found] of harnesses.entries()) {
     const ready = usable(found);
     const item = document.createElement("li");
@@ -474,30 +588,14 @@ function offerConfigured(offer: StarterOffer): boolean {
   return hasAdapter(session.config?.adapters.artifacts ?? [], offer);
 }
 
-/** "A", "A or B", or "A, B, …, or Z" — no Oxford comma before "or" with two
- * items, one before it with three or more. */
-function joinOr(items: readonly string[]): string {
-  if (items.length < 2) return items.join("");
-  if (items.length === 2) return `${items[0]} or ${items[1]}`;
-  return `${items.slice(0, -1).join(", ")}, or ${items[items.length - 1]}`;
-}
-
 function sentenceCase(text: string): string {
   return text.length ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 }
 
-/** How many families the gallery hint names before counting the rest. */
-const HINT_NAMED_FAMILIES = 3;
-
-/** The hint shown while no typed or configured site has a starter family,
- * built from the known families so a new one needs no change here: the
- * first three in catalog order, then a count of the rest. A single family
- * left over is named, never counted as "one of 1 more". */
+/** A few examples from the current catalog, shown before the user enters a URL. */
 function starterGalleryHint(): string {
-  const names = starterFamilies().map((family) => family.display_name);
-  if (names.length <= HINT_NAMED_FAMILIES + 1) return `Enter an ${joinOr(names)} site address above to see starter drafts.`;
-  const rest = names.length - HINT_NAMED_FAMILIES;
-  return `Enter an ${names.slice(0, HINT_NAMED_FAMILIES).join(", ")} or one of ${rest} more work tools' site addresses above to see starter drafts.`;
+  const names = starterFamilies().slice(0, 3).map((family) => family.display_name);
+  return `Starter examples include ${new Intl.ListFormat("en").format(names)}.`;
 }
 
 /** The scope values `origin`'s family asks for, parsed from the gallery's
@@ -592,9 +690,25 @@ function renderStarterGallery(): void {
   }
   const compatible = origins.flatMap((origin) => starterOffers(origin, scopeValues(origin))
     .map((offer) => ({ origin, offer })));
+  const typedStarters = document.createElement("div");
+  typedStarters.className = "starter-gallery";
+  starterGallery.append(typedStarters);
+  if (typed && !compatible.some(({ origin }) => origin === typed)) {
+    addText(starterGallery, "p", `No starter for this site. Add a custom adapter or use Capture Site in the ${APP_NAME} side panel.`, "setting-help");
+  } else if (!typed) {
+    addText(starterGallery, "p", starterGalleryHint(), "setting-help");
+  }
   if (!compatible.length) {
-    addText(starterGallery, "p", starterGalleryHint());
     return;
+  }
+  const configuredStarters = document.createElement("div");
+  configuredStarters.className = "starter-gallery";
+  if (compatible.some(({ origin }) => origin !== typed)) {
+    const disclosure = document.createElement("details");
+    disclosure.className = "settings-disclosure";
+    addText(disclosure, "summary", "Starters for configured sites");
+    disclosure.append(configuredStarters);
+    starterGallery.append(disclosure);
   }
   const siteDetails = new Map<string, HTMLDetailsElement>();
   for (const origin of origins) {
@@ -631,7 +745,7 @@ function renderStarterGallery(): void {
     setSiteBundleButtonState(review, origin);
     review.addEventListener("click", () => beginSiteBundleReview(origin));
     card.append(review);
-    starterGallery.append(card);
+    (origin === typed ? typedStarters : configuredStarters).append(card);
   }
   const scopeShown = new Set<string>();
   for (const { origin, offer } of compatible) {
@@ -666,7 +780,7 @@ function renderStarterGallery(): void {
     card.append(review);
     const details = siteDetails.get(origin);
     if (details) details.append(card);
-    else starterGallery.append(card);
+    else (origin === typed ? typedStarters : configuredStarters).append(card);
   }
 }
 
@@ -695,14 +809,20 @@ function renderAdapters(): void {
   }
 
   adapterList.replaceChildren();
-  if (!adapters.length) {
-    addText(adapterList, "p", "No adapters configured. Enter a site address above, then save a starter or add an adapter.");
-  }
+  adapterRules.hidden = adapters.length === 0;
   adapters.forEach((adapter, index) => {
     const card = document.createElement("article");
     card.className = "adapter-card";
-    addText(card, "h3", adapterLabel(adapter, index));
-    addText(card, "p", `${textValue(adapter.origin, "Invalid origin")} · ID ${textValue(adapter.id, "missing")}`);
+    const row = document.createElement("div");
+    row.className = "setting-row setting-row-first";
+    const name = document.createElement("div");
+    addText(name, "h4", adapterLabel(adapter, index));
+    addText(name, "p", textValue(adapter.origin, "Invalid origin"), "settings-origin");
+    addText(name, "p", scopeDescription(adapter), "setting-help");
+    row.append(name);
+    const details = document.createElement("details");
+    addText(details, "summary", "Rule details");
+    addText(details, "p", `ID ${textValue(adapter.id, "missing")}`, "settings-origin");
     const rules = document.createElement("ul");
     rules.className = "plain-list";
     if (Array.isArray(adapter.match)) {
@@ -710,10 +830,9 @@ function renderAdapters(): void {
     } else {
       addText(rules, "li", "No readable match rules.");
     }
-    card.append(rules);
-    addText(card, "p", scopeDescription(adapter));
-    addText(card, "p", titleDescription(adapter));
-    addText(card, "p", fieldsDescription(adapter));
+    details.append(rules);
+    addText(details, "p", titleDescription(adapter));
+    addText(details, "p", fieldsDescription(adapter));
 
     const actions = document.createElement("div");
     actions.className = "adapter-actions";
@@ -730,6 +849,9 @@ function renderAdapters(): void {
       update.addEventListener("click", () => beginStarterUpdate(index));
       actions.append(update);
     }
+    row.append(actions);
+    const ruleActions = document.createElement("div");
+    ruleActions.className = "adapter-actions";
     for (const [label, offset] of [["Move up", -1], ["Move down", 1]] as const) {
       const move = document.createElement("button");
       move.type = "button";
@@ -737,18 +859,22 @@ function renderAdapters(): void {
       move.textContent = label;
       const held = moveHeldByContainer(adapters, index, index + offset);
       move.dataset.boundary = String(index + offset < 0 || index + offset >= adapters.length || held);
-      if (held) move.title = heldMoveText(adapters, index, index + offset);
+      if (held) {
+        move.title = heldMoveText(adapters, index, index + offset);
+        addText(details, "p", `${label}: ${move.title}`, "setting-help");
+      }
       move.addEventListener("click", () => void moveAdapter(index, offset));
-      actions.append(move);
+      ruleActions.append(move);
     }
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "secondary";
-    remove.textContent = "Remove";
-    remove.setAttribute("aria-label", `Remove ${adapterLabel(adapter, index)}`);
+    remove.className = "secondary destructive";
+    remove.textContent = "Remove rule";
+    remove.setAttribute("aria-label", `Remove rule: ${adapterLabel(adapter, index)}`);
     remove.addEventListener("click", () => void removeAdapter(index));
-    actions.append(remove);
-    card.append(actions);
+    ruleActions.append(remove);
+    details.append(ruleActions);
+    card.append(row, details);
     adapterList.append(card);
   });
 }
@@ -902,6 +1028,7 @@ function adapterCandidate(): CandidateResult | null {
 
 function refreshAdapterEditor(): void {
   if (adapterEdit === null) return;
+  adapterPreviewOverview.hidden = true;
   const candidate = readAdapterCandidate();
   adapterValidation.classList.toggle("warning", !candidate.ok);
   const links = candidate.ok && adapterEdit.kind === "new" && adapterEdit.linkContainers === true
@@ -938,6 +1065,11 @@ function refreshAdapterEditor(): void {
     return;
   }
   const probeMatches = preview.rows.filter((row) => row.probe && row.result.match).length;
+  const example = preview.rows.find((row) => !row.probe);
+  adapterPreviewOverview.hidden = !example && probeMatches === 0;
+  adapterPreviewExample.textContent = example ? `${example.url} · ${matchText(example.result)}` : "";
+  adapterPreviewWarning.textContent = probeMatches
+    ? `${probeMatches} non-artifact probe${probeMatches === 1 ? " matches" : "s match"}. Review before saving.` : "";
   addText(adapterPreview, "li", probeMatches === 0
     ? "All fixed non-artifact probes stay unmatched."
     : `${probeMatches} fixed non-artifact probe${probeMatches === 1 ? " matches" : "s match"}; review before saving.`,
@@ -1033,7 +1165,8 @@ function openAdapterEditor(
   edit: AdapterEdit, adapter: AdapterObject | AdapterObject[], heading: string,
   review: { line: string; items: string[]; example: AdapterObject } | null = null,
 ): void {
-  adapterOpener = document.activeElement as HTMLElement | null;
+  const captureVisible = currentSettingsSection() === "capture";
+  adapterOpener = captureVisible ? document.activeElement as HTMLElement | null : null;
   adapterEdit = edit;
   adapterEditor.hidden = false;
   adapterEditorHeading.textContent = heading;
@@ -1048,8 +1181,11 @@ function openAdapterEditor(
   adapterPreviewUrl.value = exampleUrl(review?.example ?? (Array.isArray(adapter) ? adapter[0]! : adapter));
   adapterPreviewTitle.value = "";
   refreshAdapterEditor();
-  // The editor sits below the gallery and the adapter list, so without this
-  // a click that opens it changes nothing the user can see.
+  if (captureVisible) focusAdapterEditor();
+  else if (edit.kind === "draft") revealDraftOnCapture = true;
+}
+
+function focusAdapterEditor(): void {
   adapterEditor.scrollIntoView({ block: "start", behavior: "smooth" });
   adapterEditorHeading.focus({ preventScroll: true });
 }
@@ -1160,13 +1296,13 @@ function adapterReviewHandoff(hash: string): { identity: string; rule: AdapterRu
 function openHandedOffAdapterReview(): void {
   const hash = typeof location === "undefined" ? "" : location.hash;
   if (!hash.startsWith("#adapter-review=")) return;
-  if (typeof history !== "undefined") history.replaceState(null, "", `${location.pathname}${location.search}`);
+  if (typeof history !== "undefined") history.replaceState(null, "", "#capture");
   const handoff = adapterReviewHandoff(hash);
   if (!handoff || busy || !session.config) return;
   const index = session.config.adapters.artifacts.findIndex((adapter) => adapterIdentity(adapter) === handoff.identity);
   const adapter = session.config.adapters.artifacts[index];
   if (!adapter) {
-    show("This site's rules changed since the panel offered this. Open the panel on the page again.", true);
+    showCapture("This site's rules changed since the panel offered this. Open the panel on the page again.", true);
     return;
   }
   if (handoff.rule === null) {
@@ -1179,7 +1315,7 @@ function openHandedOffAdapterReview(): void {
   } else if (starterRuleAddition(adapter, handoff.rule)) {
     beginStarterRuleAddition(index, handoff.rule);
   } else {
-    show("This rule can no longer be added here; edit the rules by hand.", true);
+    showCapture("This rule can no longer be added here; edit the rules by hand.", true);
     beginAdapterEdit(index);
   }
 }
@@ -1192,6 +1328,7 @@ function focusAdapterOpener(opener: HTMLElement | null): void {
 
 function closeAdapterEditor(): void {
   adapterEdit = null;
+  revealDraftOnCapture = false;
   adapterEditor.hidden = true;
   siteBundleReview.hidden = true;
   siteBundleReview.replaceChildren();
@@ -1248,10 +1385,10 @@ async function saveAdapterDocument(
     });
     if (selection && picker === selection) picker = null;
     closeAdapterEditor();
-    if (warning) show(`${success} ${warning}`, true);
-    else show(success);
+    if (warning) showCapture(`${success} ${warning}`, true);
+    else showCapture(success);
   } catch (error) {
-    show(explain?.(error) ?? `Could not save artifact adapters: ${describe(error)}`, true);
+    showCapture(explain?.(error) ?? `Could not save artifact adapters: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1270,7 +1407,8 @@ async function saveAdapterDocument(
  * once the host no longer reports the issue.
  */
 async function resetAdapters(): Promise<void> {
-  if (!session.config || busy) return;
+  if (!session.config || !session.adapterIssue || busy || reviewedResetRevision === null || reviewedResetRevision !== session.revision) return;
+  reviewedResetRevision = null;
   busy = true;
   updateControls();
   try {
@@ -1282,9 +1420,9 @@ async function resetAdapters(): Promise<void> {
       }
     });
     closeAdapterEditor();
-    show("Invalid adapter rules removed; automatic capture remains off until new rules are added.");
+    showCapture("Invalid adapter rules removed; automatic capture remains off until new rules are added.");
   } catch (error) {
-    show(`Could not remove the artifact adapters: ${describe(error)}`, true);
+    showCapture(`Could not remove the artifact adapters: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1300,7 +1438,7 @@ async function saveAdapter(): Promise<void> {
   }
   const origin = adapterOrigin(candidate.adapter);
   if (origin && session.status?.pending_removals.includes(origin)) {
-    show("Finish removing this site from the host before adding it again. Reload this page to retry.", true);
+    showCapture("Finish removing this site from the host before adding it again. Reload this page to retry.", true);
     return;
   }
   if (adapterEdit?.kind === "draft") {
@@ -1367,17 +1505,19 @@ async function saveDraftedAdapters(
  * `#draft=<id>`. The entry is read once and deleted; an expired one is
  * ignored. */
 async function openHandedOffDraft(): Promise<void> {
-  const match = /^#draft=([A-Za-z0-9-]{1,64})$/.exec(typeof location === "undefined" ? "" : location.hash);
+  const hash = location.hash;
+  const match = /^#draft=([A-Za-z0-9-]{1,64})$/.exec(hash);
   if (!match) return;
   let entry: DraftHandoff | null;
   try {
     entry = await takeDraftHandoff(chrome.storage.session, match[1]!, Date.now());
   } catch (error) {
-    show(`Could not open the Capture Site draft: ${describe(error)}`, true);
+    showCapture(`Could not open the Capture Site draft: ${describe(error)}`, true);
     return;
   }
+  if (location.hash === hash && typeof history !== "undefined") history.replaceState(null, "", "#capture");
   if (!entry) {
-    show("This Capture Site draft expired or was already opened. Open Capture Site on the page again.", true);
+    showCapture("This Capture Site draft expired or was already opened. Open Capture Site on the page again.", true);
     return;
   }
   if (busy || !session.config) return;
@@ -1444,9 +1584,9 @@ async function stopStripping(entry: string): Promise<void> {
       ...session.config!,
       strip_params: session.config!.strip_params.filter((value) => value !== entry),
     }, null));
-    show(`${captureStateText(session.config!)} ${APP_NAME} no longer strips ${entry} from stored addresses.`);
+    showCapture(`${captureStateText(session.config!)} ${APP_NAME} no longer strips ${entry} from stored addresses.`);
   } catch (error) {
-    show(`Could not stop stripping ${entry}: ${describe(error)}`, true);
+    showCapture(`Could not stop stripping ${entry}: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1459,7 +1599,7 @@ async function moveAdapter(index: number, offset: -1 | 1): Promise<void> {
   const target = index + offset;
   if (!config || busy || target < 0 || target >= config.adapters.artifacts.length) return;
   if (moveHeldByContainer(config.adapters.artifacts, index, target)) {
-    show(heldMoveText(config.adapters.artifacts, index, target), true);
+    showCapture(heldMoveText(config.adapters.artifacts, index, target), true);
     return;
   }
   const artifacts = [...config.adapters.artifacts];
@@ -1472,10 +1612,10 @@ async function moveAdapter(index: number, offset: -1 | 1): Promise<void> {
 
 function renderConfig(): void {
   const config = session.config;
-  resetAdaptersButton.hidden = session.adapterIssue === null;
   folderPath.textContent = picker?.path ?? config?.storage?.root ?? "None selected";
   sitesList.replaceChildren();
   const origins = config ? siteOrigins(config.adapters) : [];
+  capturedSites.hidden = origins.length === 0;
   if (!origins.length) {
     const item = document.createElement("li");
     item.textContent = "None";
@@ -1483,17 +1623,20 @@ function renderConfig(): void {
   }
   for (const origin of origins) {
     const item = document.createElement("li");
+    const row = document.createElement("div");
+    row.className = "setting-row setting-row-first";
     const label = document.createElement("span");
     label.textContent = origin;
-    item.append(label);
+    label.className = "settings-origin";
+    row.append(label);
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "secondary compact";
     remove.textContent = "Remove site";
     remove.setAttribute("aria-label", `Remove site ${origin}`);
     remove.addEventListener("click", () => void removeSite(origin));
-    item.append(remove);
-    item.append(sitePatternControls(origin));
+    row.append(remove);
+    item.append(row, sitePatternControls(origin));
     sitesList.append(item);
   }
   renderStarterGallery();
@@ -1516,11 +1659,14 @@ function shownConfigState(): string {
 async function reloadConfig({ keepStatus = false } = {}): Promise<void> {
   const before = shownConfigState();
   await session.reload();
+  if (settingsLoadFailed) {
+    settingsLoadFailed = false;
+    element("settings-connection-actions").hidden = true;
+    element("capture-state-card").hidden = false;
+    element("add-site").hidden = false;
+  }
   void refreshTaskFolders();
   if (!keepStatus || shownConfigState() !== before) showConfigState();
-  if (session.status?.pause_pending && session.config?.capture_enabled && !session.configIssue) {
-    show("Capture is paused locally. Use Pause capture to finish saving this setting in the host.", true);
-  }
 }
 
 // Another page saved a different revision. Wait for this page's own change
@@ -1536,7 +1682,7 @@ function scheduleReload(): void {
     busy = true;
     updateControls();
     void reloadConfig({ keepStatus: true })
-      .catch((error: unknown) => show(`Could not refresh settings: ${describe(error)}`, true))
+      .catch((error: unknown) => show("all", `Could not refresh settings: ${describe(error)}`, true))
       .finally(() => {
         busy = false;
         updateControls();
@@ -1620,12 +1766,13 @@ function pickFolder(purpose: FolderPurpose) {
   }, "folder_chosen", 5 * 60_000);
 }
 
-async function chooseFolder(): Promise<void> {
+async function chooseFolder(returnToCapture = false): Promise<void> {
+  const section = returnToCapture ? "capture" : "folders";
   busy = true;
   updateControls();
   try {
     const response = await pickFolder("notes_folder");
-    picker = { path: response.path, token: response.picker_token };
+    picker = { path: response.path, token: response.picker_token, section };
     folderPath.textContent = response.path;
     updateControls();
     // Save the folder now, so setup is not lost with this page and the side
@@ -1635,10 +1782,11 @@ async function chooseFolder(): Promise<void> {
     }, response.picker_token));
     picker = null;
     showConfigState();
+    show(section, returnToCapture ? "" : "Home folder saved.");
   } catch (error) {
     // A canceled picker changed nothing. A failed save keeps the selection
     // usable: the next adapter saved on this page saves it too.
-    show(describe(error), true);
+    show(section, describe(error), true);
     if (error instanceof HostError && error.code === "conflict") {
       picker = null;
       await reloadConfig().catch(() => undefined);
@@ -1646,6 +1794,9 @@ async function chooseFolder(): Promise<void> {
   } finally {
     busy = false;
     renderConfig();
+    if (returnToCapture && currentSettingsSection() === "capture") {
+      (chooseCaptureFolderButton.hidden ? siteOrigin : chooseCaptureFolderButton).focus();
+    }
   }
 }
 
@@ -1663,9 +1814,9 @@ async function chooseKnowledgeBase(): Promise<void> {
       ...session.config!,
       storage: { ...session.config!.storage!, knowledge_base_dir: response.path },
     }, null, response.picker_token));
-    show(`Knowledge base folder saved. Summary agents will read ${response.path}.`);
+    show("folders", `Knowledge base folder saved. Summary agents will read ${response.path}.`);
   } catch (error) {
-    show(`Could not set the knowledge base folder: ${describe(error)}`, true);
+    show("folders", `Could not set the knowledge base folder: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1683,9 +1834,9 @@ async function useNotesFolderAsKnowledgeBase(): Promise<void> {
       ...session.config!,
       storage: { ...session.config!.storage!, knowledge_base_dir: null },
     }, null));
-    show("Summary agents will read the home folder as the knowledge base.");
+    show("folders", "Summary agents will read the home folder as the knowledge base.");
   } catch (error) {
-    show(`Could not change the knowledge base folder: ${describe(error)}`, true);
+    show("folders", `Could not change the knowledge base folder: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1705,12 +1856,13 @@ async function resumeCapture(): Promise<void> {
       await session.saveConfig({ ...session.config!, capture_enabled: true }, null, null, undefined, true, state.pause_token);
     });
     showConfigState();
+    showCapture("");
   } catch (error) {
-    show(`Could not resume capture: ${describe(error)}`, true);
+    showCapture(`Could not resume capture: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
-    await session.refreshStatus().catch((error: unknown) => show(describe(error), true));
+    await session.refreshStatus().catch((error: unknown) => showCapture(describe(error), true));
     renderConfig();
   }
 }
@@ -1721,18 +1873,21 @@ async function pauseCapture(): Promise<void> {
   updateControls();
   try {
     await session.pauseCapture();
-    show("Capture paused. Pending capture records cleared.");
+    showCapture("Capture paused. Pending capture records cleared.");
   } catch (error) {
-    show(`Could not pause capture: ${describe(error)}`, true);
+    showCapture(`Could not pause capture: ${describe(error)}`, true);
   } finally {
     busy = false;
-    await session.refreshStatus().catch((error: unknown) => show(describe(error), true));
+    await session.refreshStatus().catch((error: unknown) => showCapture(describe(error), true));
     updateControls();
   }
 }
 
 async function refreshArtifactFiles(): Promise<void> {
   if (busy || !session.config?.storage) return;
+  const result = element("maintenance-status");
+  result.textContent = "Updating artifact files…";
+  result.classList.remove("warning");
   busy = true;
   updateControls();
   try {
@@ -1744,9 +1899,11 @@ async function refreshArtifactFiles(): Promise<void> {
     const conflict = response.conflicts
       ? ` ${response.conflicts} unowned path conflict${response.conflicts === 1 ? " remains" : "s remain"}; those files were not overwritten: ${response.conflict_paths.join(", ")}.`
       : "";
-    show(`Artifact files updated: ${response.written} written, ${response.unchanged} already current.${conflict}`, response.conflicts > 0);
+    result.textContent = `Artifact files updated: ${response.written} written, ${response.unchanged} already current.${conflict}`;
+    result.classList.toggle("warning", response.conflicts > 0);
   } catch (error) {
-    show(`Could not update artifact files: ${describe(error)}`, true);
+    result.textContent = `Could not update artifact files: ${describe(error)}`;
+    result.classList.add("warning");
   } finally {
     busy = false;
     updateControls();
@@ -1776,18 +1933,18 @@ async function detectHarnesses(): Promise<void> {
     const ready = current ?? harnesses.find(usable);
     selectedHarnessId = ready?.harness ?? null;
     if (ready) {
-      show(session.config?.storage
+      showAgent(session.config?.storage
         ? `Found ${harnessFoundText(ready)}. Choose Test and use to run a test prompt through it.`
         : `Found ${harnessFoundText(ready)}. Choose a home folder first, then test the harness.`);
     } else {
-      show(harnesses.some((found) => found.binary !== null)
+      showAgent(harnesses.some((found) => found.binary !== null)
         ? "No harness found here can be used yet; see the reasons below."
         : `No supported harness was found on the ${APP_NAME} service's PATH.`, true);
     }
   } catch (error) {
     clearHarnesses();
     noteServiceError(error);
-    show(`Could not detect harnesses: ${describe(error)}`, true);
+    showAgent(`Could not detect harnesses: ${describe(error)}`, true);
   } finally {
     busy = false;
     renderConfig();
@@ -1800,12 +1957,12 @@ async function testHarness(): Promise<void> {
   const found = selectedHarness();
   if (busy || !found) return;
   if (!session.config?.storage) {
-    show("Choose a home folder first.", true);
+    showAgent("Choose a home folder first.", true);
     return;
   }
   const minutes = timeoutMinutes();
   if (minutes === null) {
-    show("Enter the run time limit as a whole number of minutes from 1 to 60.", true);
+    showAgent("Enter the run time limit as a whole number of minutes from 1 to 60.", true);
     return;
   }
   busy = true;
@@ -1815,10 +1972,10 @@ async function testHarness(): Promise<void> {
     serviceProblem = null;
     timeoutEdited = false;
     await reloadConfig();
-    show(`${harnessName(found.harness)} is set up. ${agentStateText(session.agentStatus)}`);
+    showAgent(`${harnessName(found.harness)} is set up. ${agentStateText(session.agentStatus)}`);
   } catch (error) {
     noteServiceError(error);
-    show(`The harness test did not pass: ${describe(error)}`, true);
+    showAgent(`The harness test did not pass: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1851,10 +2008,10 @@ async function revealAgentEnv(): Promise<void> {
     serviceProblem = null;
     // The service creates a missing agent.env, so read its names again.
     await refreshAgentEnv();
-    show("Showed agent.env in Finder. Add KEY=VALUE lines to it; each run reads it when it starts.");
+    showAgent("Showed agent.env in Finder. Add KEY=VALUE lines to it; each run reads it when it starts.");
   } catch (error) {
     noteServiceError(error);
-    show(`Could not show agent.env: ${describe(error)}`, true);
+    showAgent(`Could not show agent.env: ${describe(error)}`, true);
   } finally {
     busy = false;
     renderConfig();
@@ -1866,11 +2023,11 @@ async function saveVocabulary(): Promise<void> {
   const documentTypes = vocabularyFromText(vocabularyTypes.value);
   const categories = vocabularyFromText(vocabularyCategories.value);
   if (!documentTypes.length) {
-    show("Enter at least one document type.", true);
+    showAgent("Enter at least one document type.", true);
     return;
   }
   if (!categories.length) {
-    show("Enter at least one category.", true);
+    showAgent("Enter at least one category.", true);
     return;
   }
   busy = true;
@@ -1881,9 +2038,9 @@ async function saveVocabulary(): Promise<void> {
       summary_vocabulary: { document_types: documentTypes, categories },
     }, null));
     vocabularyEdited = false;
-    show("Summary vocabulary saved. New summaries use it.");
+    showAgent("Summary vocabulary saved. New summaries use it.");
   } catch (error) {
-    show(`Could not save the summary vocabulary: ${describe(error)}`, true);
+    showAgent(`Could not save the summary vocabulary: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1896,7 +2053,7 @@ async function saveAutoSummary(): Promise<void> {
   const text = autoSummaryDwell.value.trim();
   const dwell = /^\d+$/.test(text) ? Number(text) : NaN;
   if (!Number.isInteger(dwell) || dwell > 3600) {
-    show("Enter a wait of 0 to 3600 whole seconds.", true);
+    showAgent("Enter a wait of 0 to 3600 whole seconds.", true);
     return;
   }
   busy = true;
@@ -1907,9 +2064,9 @@ async function saveAutoSummary(): Promise<void> {
       auto_summary: { enabled: autoSummaryEnabled.checked, dwell_secs: dwell },
     }, null));
     autoSummaryEdited = false;
-    show("Automatic summaries saved.");
+    showAgent("Automatic summaries saved.");
   } catch (error) {
-    show(`Could not save automatic summaries: ${describe(error)}`, true);
+    showAgent(`Could not save automatic summaries: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1923,9 +2080,9 @@ async function removeHarness(): Promise<void> {
   updateControls();
   try {
     await withConfigMutationLock(() => session.saveConfig({ ...session.config!, agent: null }, null));
-    show("Harness removed. AI commands are off.");
+    showAgent("Harness removed. AI commands are off.");
   } catch (error) {
-    show(`Could not remove the harness: ${describe(error)}`, true);
+    showAgent(`Could not remove the harness: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1935,6 +2092,16 @@ async function removeHarness(): Promise<void> {
 
 detectButton.addEventListener("click", () => void detectHarnesses());
 newAdapterButton.addEventListener("click", () => beginAdapterEdit("new"));
+reviewResetAdaptersButton.addEventListener("click", () => {
+  reviewedResetRevision = session.revision;
+  updateControls();
+  resetAdaptersButton.focus();
+});
+element("cancel-reset-adapters").addEventListener("click", () => {
+  reviewedResetRevision = null;
+  updateControls();
+  reviewResetAdaptersButton.focus();
+});
 resetAdaptersButton.addEventListener("click", () => void resetAdapters());
 refreshArtifactsButton.addEventListener("click", () => void refreshArtifactFiles());
 saveAdapterButton.addEventListener("click", () => void saveAdapter());
@@ -1963,6 +2130,9 @@ vocabularyCategories.addEventListener("input", () => { vocabularyEdited = true; 
 addTaskFolder.addEventListener("click", () => void changeTaskFolder());
 element("refresh-task-folders").addEventListener("click", () => void refreshTaskFolders());
 chooseFolderButton.addEventListener("click", () => void chooseFolder());
+chooseCaptureFolderButton.addEventListener("click", () => void chooseFolder(true));
+focusSiteAddressButton.addEventListener("click", () => siteOrigin.focus());
+goToRuleRepairButton.addEventListener("click", () => element("repair-adapters").focus());
 chooseKnowledgeBaseButton.addEventListener("click", () => void chooseKnowledgeBase());
 knowledgeBaseUseNotesButton.addEventListener("click", () => void useNotesFolderAsKnowledgeBase());
 pauseButton.addEventListener("click", () => void pauseCapture());
@@ -2036,23 +2206,23 @@ void (async () => {
     try {
       hello = await session.hello();
     } catch (error) {
-      show(`Native host unavailable: ${describe(error)}. Install or register the development host, then reload this page.`, true);
+      showLoadFailure(`Native host unavailable: ${describe(error).replace(/\.$/, "")}. Install or register the development host, then reload this page.`);
       return;
     }
     showHostBuild(hello.host_version);
     void refreshKnowledgeSearch();
     try {
       await reloadConfig();
-      if (hello.config_issue) show(hello.config_issue, true);
+      if (hello.config_issue) show("all", hello.config_issue, true);
       if (session.config && session.revision && !session.configIssue &&
           await session.applyPendingRemovals(session.config, session.revision)) {
         renderConfig();
-        show("Finished removing sites that an earlier version turned off.");
+        showCapture("Finished removing sites that an earlier version turned off.");
       }
     } catch (error) {
       // The host answered, so this is a settings problem, not a missing host.
       if (session.configIssue) showConfigState();
-      else show(`Could not load settings: ${describe(error)}. Reload this page to try again.`, true);
+      else showLoadFailure(`Could not load settings: ${describe(error).replace(/\.$/, "")}. Reload this page to try again.`);
     }
   } finally {
     busy = false;
