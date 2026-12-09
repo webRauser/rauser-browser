@@ -86,6 +86,10 @@ Automation details belong in [PR fixer](pr-fixer.md) and the doctor/keeper scrip
 
 CI definitions live in [.github/workflows/ci.yml](../../.github/workflows/ci.yml) and [build-os.yml](../../.github/workflows/build-os.yml); merge requirements live in [.mergify.yml](../../.mergify.yml).
 Code PRs and queue drafts run Windows plus Linux checks; macOS builds and headless smoke run after pushes to main, with a fallback only for runner starvation.
+Each platform runs Rust and cross-language checks, extension and developer tools, and scripted-dialogs tests concurrently.
+The macOS smoke runs in its own job and builds from the same revision.
+Linux runs the browser suite and shared Stash in separate jobs.
+Mergify gives incomplete batches 30 seconds to fill before validating a draft.
 Docs-only PRs take the docs-check path; the privacy scan still runs.
 Use main's actual post-merge macOS result where acceptance requires it, and fix failures forward.
 

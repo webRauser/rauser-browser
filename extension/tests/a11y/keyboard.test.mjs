@@ -258,7 +258,7 @@ test("worklog pagination appends unchecked choices and keeps keyboard focus on t
 });
 
 test("worklog curation selects and copies checked work entirely by keyboard", async (t) => {
-  const page = await browserFixture(t, "panel");
+  const page = await browserFixture(t, "panel", "configured", { controlTime: true });
   if (!page) return;
   await enterPanelTab(page, "tab-recent");
   await activate(page, "#worklog-curate", "Space");
@@ -271,7 +271,8 @@ test("worklog curation selects and copies checked work entirely by keyboard", as
   assert.doesNotMatch(await page.locator("#worklog-text").textContent(), /Private research/);
   const before = await page.evaluate(() => fixture.requests.filter((r) => r.type === "worklog_choices").length);
   await page.evaluate(() => { fixture.workerStatus.delivered_batches++; });
-  await page.waitForFunction((count) => fixture.requests.filter((r) => r.type === "worklog_choices").length > count, before, { timeout: 40_000 });
+  await page.clock.fastForward(30_000);
+  await page.waitForFunction((count) => fixture.requests.filter((r) => r.type === "worklog_choices").length > count, before);
   await choices.first().waitFor();
   assert.equal(await choices.first().evaluate((input) => input === document.activeElement), true);
   assert.equal(await choices.first().isChecked(), true);
@@ -328,7 +329,7 @@ test("sharing drafts survive reload and support explicit keyboard copy, comparis
 });
 
 test("More sessions preserves checked work and returns keyboard focus to the catalog when exhausted", async (t) => {
-  const page = await browserFixture(t, "panel");
+  const page = await browserFixture(t, "panel", "configured", { controlTime: true });
   if (!page) return;
   await page.evaluate(() => { fixture.focusPages = true; });
   await enterPanelTab(page, "tab-recent");
@@ -346,7 +347,8 @@ test("More sessions preserves checked work and returns keyboard focus to the cat
   await activate(page, "#worklog-focus-more", null);
   const before = await page.evaluate(() => fixture.requests.filter((r) => r.type === "worklog_focus_choices").length);
   await page.evaluate(() => { fixture.workerStatus.delivered_batches++; });
-  await page.waitForFunction((count) => fixture.requests.filter((r) => r.type === "worklog_focus_choices").length > count, before, { timeout: 40_000 });
+  await page.clock.fastForward(30_000);
+  await page.waitForFunction((count) => fixture.requests.filter((r) => r.type === "worklog_focus_choices").length > count, before);
   await page.locator("#worklog-focus-more:visible").waitFor();
   await focused(page, "#worklog-focus-more");
   await activate(page, "#worklog-focus-more", "Enter");

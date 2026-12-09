@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Is this push to main already covered by a newer push's CI run? ci.yml's
-// `changes` job asks this a minute after a main push (Mergify merges a
+// `changes` job asks this after a short grace period (Mergify merges a
 // batch's PRs seconds apart, one push each). It answers yes only when all of
 // these hold, and builds on every other answer, a failure included:
 //   1. main's tip is a different commit (git ls-remote);
