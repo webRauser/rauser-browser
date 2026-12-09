@@ -2700,10 +2700,10 @@ mod tests {
         );
         let result: serde_json::Value =
             serde_json::from_str(&read(&dir.join("result.json"))).unwrap();
-        assert_eq!(
-            result,
-            serde_json::from_str::<serde_json::Value>(TEST_ANSWER).unwrap()
-        );
+        let mut expected: serde_json::Value = serde_json::from_str(TEST_ANSWER).unwrap();
+        let tags = expected.as_object_mut().unwrap().remove("tags").unwrap();
+        expected["entities"] = tags;
+        assert_eq!(result, expected);
         assert_eq!(read(&dir.join("run.log")), "working\n");
         let status: serde_json::Value =
             serde_json::from_str(&read(&dir.join("status.json"))).unwrap();

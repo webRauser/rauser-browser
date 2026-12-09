@@ -1161,7 +1161,7 @@ mod tests {
             access: crate::answer::Access::Ok,
             document_type: wide(crate::answer::MAX_LABEL_CHARS),
             category: wide(crate::answer::MAX_LABEL_CHARS),
-            entities: crate::answer::Entities {
+            tags: crate::answer::Tags {
                 technologies: Vec::new(),
                 products: Vec::new(),
                 people: Vec::new(),

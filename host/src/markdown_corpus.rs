@@ -7,7 +7,7 @@
 //! and `markdown::wikilink`, so it runs unchanged against an older
 //! `markdown.rs`.
 
-use crate::answer::{Entities, Importance, Metadata, ReadScope, Reference, SummaryAnswer};
+use crate::answer::{Importance, Metadata, ReadScope, Reference, SummaryAnswer, Tags};
 use crate::markdown::{LinkStyle, inline, neutralize_remote, wikilink, yaml_string};
 use crate::presentation::plain_line;
 use crate::summary::{SessionLink, SummaryDocument, owned_summary, render_summary};
@@ -203,7 +203,7 @@ fn summary_file(input: &str, url: &str, style: LinkStyle) -> String {
         access: crate::answer::Access::Ok,
         document_type: input.into(),
         category: input.into(),
-        entities: Entities {
+        tags: Tags {
             technologies: vec![input.into()],
             products: vec![input.into(), "Widget".into()],
             people: vec![input.into()],
