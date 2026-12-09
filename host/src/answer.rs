@@ -9,14 +9,14 @@ use brauser_protocol::ImportanceLevel;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::standards::bundled;
+
 /// The largest final answer [`parse_answer`] takes.
 pub const MAX_ANSWER_BYTES: usize = 256 * 1024;
 /// Bounds on a document type or category, in characters.
 pub const MAX_LABEL_CHARS: usize = 64;
-/// The most items an entity list may have.
-pub const MAX_ENTITIES: usize = 32;
-/// Bounds on one entity, in characters.
-pub const MAX_ENTITY_CHARS: usize = 128;
+/// The most authors retained in the artifact metadata.
+const MAX_AUTHORS: usize = 32;
 pub const MAX_DESCRIPTION_CHARS: usize = 2000;
 pub const MAX_REASON_CHARS: usize = 300;
 pub const MAX_ASSESSMENT_CHARS: usize = 4000;
@@ -26,8 +26,6 @@ pub const MAX_OVERVIEW_CHARS: usize = 300;
 pub const MAX_KEY_POINTS: usize = 10;
 /// Bounds on one key point, in characters.
 pub const MAX_KEY_POINT_CHARS: usize = 500;
-/// The most keywords kept; later ones are dropped.
-pub const MAX_KEYWORDS: usize = 20;
 /// Bounds on one metadata value (and one author), in characters.
 pub const MAX_METADATA_CHARS: usize = 200;
 /// The most references kept; later ones are dropped.
@@ -50,7 +48,7 @@ pub const MAX_RELATED_TAB_CANDIDATES: usize = 4 * crate::summary::open_tabs::MAX
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Entities {
+pub struct Tags {
     pub technologies: Vec<String>,
     pub products: Vec<String>,
     pub people: Vec<String>,
@@ -168,7 +166,9 @@ pub struct SummaryAnswer {
     pub category: String,
     #[serde(default)]
     pub keywords: Vec<String>,
-    pub entities: Entities,
+    // Keep the private run-record key readable by older hosts on rollback.
+    #[serde(rename = "entities", alias = "tags")]
+    pub tags: Tags,
     #[serde(default)]
     pub metadata: Metadata,
     #[serde(default)]
@@ -190,7 +190,7 @@ pub struct SummaryAnswer {
 /// at fault and carries nothing from the answer, so it can go back to the
 /// agent in the repair prompt and be shown as the run's error.
 ///
-/// Unknown keys are ignored. Strings are trimmed; entity, keyword and
+/// Unknown keys are ignored. Strings are trimmed; tag, keyword and
 /// author lists drop blanks and case-insensitive duplicates; key points,
 /// keywords and references past their limits are dropped, as is a
 /// reference address that is not `http`/`https`; `related_notes` silently
@@ -225,16 +225,22 @@ pub fn parse_answer(
     let keywords = distinct_lines(
         string_list(&object, "keywords", "keywords")?,
         "keywords",
-        MAX_KEYWORDS,
+        bundled().keywords.max_items,
         MAX_LABEL_CHARS,
         Overflow::Drop,
     )?;
-    let entities = object_field(&object, "entities", "entities")?;
-    let entities = Entities {
-        technologies: entity_list(entities, "technologies")?,
-        products: entity_list(entities, "products")?,
-        people: entity_list(entities, "people")?,
-        companies: entity_list(entities, "companies")?,
+    // A previously launched harness can still answer with the old field.
+    let tag_key = match (object.contains_key("tags"), object.contains_key("entities")) {
+        (true, true) => return Err("the answer has both tags and entities".into()),
+        (false, true) => "entities",
+        _ => "tags",
+    };
+    let tags = object_field(&object, tag_key, "tags")?;
+    let tags = Tags {
+        technologies: tag_list(tags, "technologies")?,
+        products: tag_list(tags, "products")?,
+        people: tag_list(tags, "people")?,
+        companies: tag_list(tags, "companies")?,
     };
     let metadata = metadata(object_field(&object, "metadata", "metadata")?)?;
     let references = references(&object)?;
@@ -257,7 +263,7 @@ pub fn parse_answer(
         document_type,
         category,
         keywords,
-        entities,
+        tags,
         metadata,
         references,
         read_scope: Some(read_scope),
@@ -280,7 +286,7 @@ pub fn answer_schema() -> Value {
         "additionalProperties": false,
         "required": [
             "overview", "description", "key_points", "document_type",
-            "category", "keywords", "entities", "metadata", "references",
+            "category", "keywords", "tags", "metadata", "references",
             "read_scope", "access", "importance", "assessment", "related_notes",
             "related_tabs"
         ],
@@ -291,7 +297,7 @@ pub fn answer_schema() -> Value {
             "document_type": string(),
             "category": string(),
             "keywords": strings(),
-            "entities": {
+            "tags": {
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["technologies", "products", "people", "companies"],
@@ -507,13 +513,13 @@ fn distinct_lines(
     Ok(kept)
 }
 
-fn entity_list(entities: &Map<String, Value>, key: &str) -> Result<Vec<String>, String> {
-    let name = format!("entities.{key}");
+fn tag_list(tags: &Map<String, Value>, key: &str) -> Result<Vec<String>, String> {
+    let name = format!("tags.{key}");
     distinct_lines(
-        string_list(entities, key, &name)?,
+        string_list(tags, key, &name)?,
         &name,
-        MAX_ENTITIES,
-        MAX_ENTITY_CHARS,
+        bundled().tags.max_per_group,
+        bundled().tags.max_chars,
         Overflow::Fail,
     )
 }
@@ -557,7 +563,7 @@ fn metadata(object: &Map<String, Value>) -> Result<Metadata, String> {
         authors: distinct_lines(
             string_list(object, "authors", "metadata.authors")?,
             "metadata.authors",
-            MAX_ENTITIES,
+            MAX_AUTHORS,
             MAX_METADATA_CHARS,
             Overflow::Drop,
         )?,
@@ -724,7 +730,7 @@ fn related_tabs(
 
 /// A valid one-line answer for tests that run a fake harness.
 #[cfg(test)]
-pub(crate) const TEST_ANSWER: &str = r#"{"overview":"A page about a thing.","description":"A page.","key_points":["It says one thing."],"document_type":"report","category":"news","keywords":["thing"],"entities":{"technologies":[],"products":[],"people":[],"companies":[]},"metadata":{"authors":[],"owner":"","status":"","created":"","updated":"","version":""},"references":[],"read_scope":"whole","access":"ok","importance":{"level":"high","reason":"It matters."},"assessment":"It adds to the notes.","related_notes":[]}"#;
+pub(crate) const TEST_ANSWER: &str = r#"{"overview":"A page about a thing.","description":"A page.","key_points":["It says one thing."],"document_type":"report","category":"news","keywords":["thing"],"tags":{"technologies":[],"products":[],"people":[],"companies":[]},"metadata":{"authors":[],"owner":"","status":"","created":"","updated":"","version":""},"references":[],"read_scope":"whole","access":"ok","importance":{"level":"high","reason":"It matters."},"assessment":"It adds to the notes.","related_notes":[]}"#;
 
 #[cfg(test)]
 mod tests {
@@ -756,7 +762,7 @@ mod tests {
             "references": [{ "title": "Answer schema", "url": "https://example.com/schema" }],
             "read_scope": "whole",
             "access": "ok",
-            "entities": {
+            "tags": {
                 "technologies": ["Rust", "JSON"],
                 "products": ["Brauser"],
                 "people": [],
@@ -784,12 +790,12 @@ mod tests {
     fn valid_answer_parses_and_lowercases_level() {
         let (_dir, kb) = knowledge_base();
         let mut value = answer();
-        value["entities"]["products"] = json!(["Brauser", " ", "brauser", "  Codex  "]);
+        value["tags"]["products"] = json!(["Brauser", " ", "brauser", "  Codex  "]);
         value["unknown"] = json!("ignored");
         let parsed = parse(&value, &kb).unwrap();
         assert_eq!(parsed.importance.level, ImportanceLevel::High);
         assert_eq!(parsed.document_type, "specification");
-        assert_eq!(parsed.entities.products, ["Brauser", "Codex"]);
+        assert_eq!(parsed.tags.products, ["Brauser", "Codex"]);
         assert_eq!(parsed.related_notes, ["notes/a.md"]);
         // Re-serialized, it deserializes strictly with the level lowercased.
         let stored = serde_json::to_value(&parsed).unwrap();
@@ -797,6 +803,31 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<SummaryAnswer>(stored).unwrap(),
             parsed
+        );
+    }
+
+    #[test]
+    fn the_old_agent_field_and_private_run_record_keep_their_meaning() {
+        let (_dir, kb) = knowledge_base();
+        let current = answer();
+        let expected = parse(&current, &kb).unwrap();
+        let mut legacy = current.clone();
+        let tags = legacy.as_object_mut().unwrap().remove("tags").unwrap();
+        legacy["entities"] = tags.clone();
+        assert_eq!(parse(&legacy, &kb).unwrap(), expected);
+
+        let recorded = serde_json::to_value(&expected).unwrap();
+        assert_eq!(recorded["entities"], tags);
+        assert!(recorded.get("tags").is_none());
+        assert_eq!(
+            serde_json::from_value::<SummaryAnswer>(recorded).unwrap(),
+            expected
+        );
+
+        legacy["tags"] = current["tags"].clone();
+        assert_eq!(
+            parse(&legacy, &kb).unwrap_err(),
+            "the answer has both tags and entities"
         );
     }
 
@@ -1040,22 +1071,22 @@ mod tests {
                 "category",
             ),
             ("/category", json!(7), "category"),
-            ("/entities", json!([]), "entities"),
-            ("/entities/people", json!("Ann"), "entities.people"),
-            ("/entities/people", json!([1]), "entities.people"),
+            ("/tags", json!([]), "tags"),
+            ("/tags/people", json!("Ann"), "tags.people"),
+            ("/tags/people", json!([1]), "tags.people"),
             (
-                "/entities/people",
-                json!(["p".repeat(MAX_ENTITY_CHARS + 1)]),
-                "entities.people",
+                "/tags/people",
+                json!(["p".repeat(bundled().tags.max_chars + 1)]),
+                "tags.people",
             ),
             (
-                "/entities/companies",
+                "/tags/companies",
                 json!(
-                    (0..=MAX_ENTITIES)
+                    (0..=bundled().tags.max_per_group)
                         .map(|i| format!("c{i}"))
                         .collect::<Vec<_>>()
                 ),
-                "entities.companies",
+                "tags.companies",
             ),
             ("/importance/reason", json!(""), "importance.reason"),
             (
@@ -1132,7 +1163,7 @@ mod tests {
         );
         let parsed = parse(&value, &kb).unwrap();
         assert_eq!(parsed.key_points.len(), MAX_KEY_POINTS);
-        assert_eq!(parsed.keywords.len(), MAX_KEYWORDS);
+        assert_eq!(parsed.keywords.len(), bundled().keywords.max_items);
         assert_eq!(parsed.references.len(), MAX_REFERENCES);
         assert_eq!(parsed.references[0].title, "r0");
     }
@@ -1203,7 +1234,7 @@ mod tests {
         let old = json!({
             "document_type": "report",
             "category": "news",
-            "entities": {"technologies": [], "products": [], "people": [], "companies": []},
+            "tags": {"technologies": [], "products": [], "people": [], "companies": []},
             "description": "d",
             "importance": {"level": "low", "reason": "r"},
             "assessment": "a",
@@ -1218,7 +1249,7 @@ mod tests {
         let old = json!({
             "document_type": "report",
             "category": "news",
-            "entities": {"technologies": [], "products": [], "people": [], "companies": []},
+            "tags": {"technologies": [], "products": [], "people": [], "companies": []},
             "description": "d",
             "importance": {"level": "low", "reason": "r"},
             "assessment": "a",
@@ -1232,26 +1263,28 @@ mod tests {
     }
 
     #[test]
-    fn entity_list_stops_at_the_first_item_past_the_limit() {
+    fn tag_list_stops_at_the_first_item_past_the_limit() {
         let (_dir, kb) = knowledge_base();
         // Duplicates in any case do not count toward the limit.
-        let mut people: Vec<String> = (0..MAX_ENTITIES).map(|i| format!("P{i}")).collect();
-        people.extend((0..MAX_ENTITIES).map(|i| format!("p{i}")));
+        let mut people: Vec<String> = (0..bundled().tags.max_per_group)
+            .map(|i| format!("P{i}"))
+            .collect();
+        people.extend((0..bundled().tags.max_per_group).map(|i| format!("p{i}")));
         let mut value = answer();
-        value["entities"]["people"] = json!(people);
+        value["tags"]["people"] = json!(people);
         assert_eq!(
-            parse(&value, &kb).unwrap().entities.people.len(),
-            MAX_ENTITIES
+            parse(&value, &kb).unwrap().tags.people.len(),
+            bundled().tags.max_per_group
         );
         // One more distinct item fails before anything after it is read,
         // so an untrusted answer's long list costs no more than the limit.
         people.push("extra".to_string());
-        people.push("p".repeat(MAX_ENTITY_CHARS + 1));
-        value["entities"]["people"] = json!(people);
+        people.push("p".repeat(bundled().tags.max_chars + 1));
+        value["tags"]["people"] = json!(people);
         let error = parse(&value, &kb).unwrap_err();
         assert!(error.contains("more than"), "{error}");
         let many: Vec<String> = (0..29_000).map(|i| format!("a{i}")).collect();
-        value["entities"]["people"] = json!(many);
+        value["tags"]["people"] = json!(many);
         let error = parse(&value, &kb).unwrap_err();
         assert!(error.contains("more than"), "{error}");
     }
@@ -1294,7 +1327,7 @@ mod tests {
                 "document_type",
                 "category",
                 "keywords",
-                "entities",
+                "tags",
                 "metadata",
                 "references",
                 "read_scope",
@@ -1331,7 +1364,7 @@ mod tests {
             json!(["high", "medium", "low"])
         );
         assert_eq!(
-            schema["properties"]["entities"]["required"],
+            schema["properties"]["tags"]["required"],
             json!(["technologies", "products", "people", "companies"])
         );
     }

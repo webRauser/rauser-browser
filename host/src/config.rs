@@ -98,23 +98,9 @@ pub(crate) fn default_strip_params() -> Vec<String> {
     vec!["utm_*".into(), "fbclid".into(), "gclid".into()]
 }
 
-/// The document types the summary prompt offers until the user edits them.
-pub const DEFAULT_DOCUMENT_TYPES: [&str; 11] = [
-    "report",
-    "announcement",
-    "ticket",
-    "specification",
-    "email",
-    "article",
-    "pull request",
-    "wiki page",
-    "board",
-    "presentation",
-    "spreadsheet",
-];
 /// The document types hosts offered before 2026-11-03. Every save writes
 /// `[summary_vocabulary]`, so an unedited config.toml still holds this list;
-/// `read_disk_state` loads exactly this list as `DEFAULT_DOCUMENT_TYPES`.
+/// `read_disk_state` loads exactly this list as the current bundled list.
 const PREVIOUS_DEFAULT_DOCUMENT_TYPES: [&str; 6] = [
     "report",
     "announcement",
@@ -128,20 +114,9 @@ const PREVIOUS_DEFAULT_DOCUMENT_TYPES: [&str; 6] = [
 /// the user's and stays as stored.
 fn upgrade_default_document_types(vocabulary: &mut SummaryVocabulary) {
     if vocabulary.document_types == PREVIOUS_DEFAULT_DOCUMENT_TYPES {
-        vocabulary.document_types = DEFAULT_DOCUMENT_TYPES.map(String::from).to_vec();
+        vocabulary.document_types = crate::standards::bundled().document_types.labels.clone();
     }
 }
-/// The categories the summary prompt offers until the user edits them.
-pub const DEFAULT_CATEGORIES: [&str; 7] = [
-    "technical specification",
-    "product plan",
-    "administrative",
-    "project plan",
-    "marketing material",
-    "research paper",
-    "news",
-];
-
 /// The longest auto-summary dwell, in seconds.
 pub(crate) const MAX_DWELL_SECS: u32 = 3600;
 
@@ -160,8 +135,8 @@ fn is_default_auto_summary(value: &AutoSummaryConfig) -> bool {
 
 pub(crate) fn default_summary_vocabulary() -> SummaryVocabulary {
     SummaryVocabulary {
-        document_types: DEFAULT_DOCUMENT_TYPES.map(String::from).to_vec(),
-        categories: DEFAULT_CATEGORIES.map(String::from).to_vec(),
+        document_types: crate::standards::bundled().document_types.labels.clone(),
+        categories: crate::standards::bundled().categories.labels.clone(),
     }
 }
 
@@ -6547,8 +6522,34 @@ mod tests {
         let mut store = loaded(&path);
         assert_eq!(store.config_issue(), None);
         let vocabulary = &store.snapshot().summary_vocabulary;
-        assert_eq!(vocabulary.document_types, DEFAULT_DOCUMENT_TYPES);
-        assert_eq!(vocabulary.categories, DEFAULT_CATEGORIES);
+        assert_eq!(
+            vocabulary.document_types,
+            [
+                "report",
+                "announcement",
+                "ticket",
+                "specification",
+                "email",
+                "article",
+                "pull request",
+                "wiki page",
+                "board",
+                "presentation",
+                "spreadsheet"
+            ]
+        );
+        assert_eq!(
+            vocabulary.categories,
+            [
+                "technical specification",
+                "product plan",
+                "administrative",
+                "project plan",
+                "marketing material",
+                "research paper",
+                "news"
+            ]
+        );
         assert_eq!(empty_config().summary_vocabulary, *vocabulary);
         // A plain update saves an edited vocabulary.
         let mut next = store.snapshot().clone();
@@ -6692,7 +6693,14 @@ mod tests {
             "presentation",
             "spreadsheet",
         ] {
-            assert!(DEFAULT_DOCUMENT_TYPES.contains(&kind), "{kind}");
+            assert!(
+                crate::standards::bundled()
+                    .document_types
+                    .labels
+                    .iter()
+                    .any(|label| label == kind),
+                "{kind}"
+            );
         }
         validate_vocabulary(
             "document type",
@@ -6727,7 +6735,10 @@ mod tests {
             store.snapshot().summary_vocabulary.clone()
         };
         let upgraded = load(&previous);
-        assert_eq!(upgraded.document_types, DEFAULT_DOCUMENT_TYPES);
+        assert_eq!(
+            upgraded.document_types,
+            default_summary_vocabulary().document_types
+        );
         // Only the document types were the old default; categories stay.
         assert_eq!(upgraded.categories, ["news"]);
         // A list the user edited, even one reordered or one type short, is theirs.

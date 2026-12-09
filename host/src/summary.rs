@@ -20,16 +20,17 @@ use anyhow::Result;
 use brauser_protocol::{HarnessId, ImportanceLevel, RecordKey, RecordKeyKind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Component, Path};
 use url::Url;
 
 use crate::answer::{
-    MAX_ENTITY_CHARS, MAX_KEY_POINT_CHARS, MAX_LABEL_CHARS, MAX_METADATA_CHARS, MAX_OVERVIEW_CHARS,
-    MAX_REASON_CHARS, MAX_REFERENCE_TITLE_CHARS, MAX_RELATED_TAB_REASON_CHARS, ReadScope,
-    SummaryAnswer,
+    MAX_KEY_POINT_CHARS, MAX_LABEL_CHARS, MAX_METADATA_CHARS, MAX_OVERVIEW_CHARS, MAX_REASON_CHARS,
+    MAX_REFERENCE_TITLE_CHARS, MAX_RELATED_TAB_REASON_CHARS, ReadScope, SummaryAnswer,
 };
 use crate::markdown::{LinkStyle, inline, neutralize_remote, wikilink, yaml_string};
 use crate::presentation::plain_line;
+use crate::standards::bundled;
 use crate::vault::{note_filename, owned_frontmatter};
 
 pub(crate) mod incoming;
@@ -444,6 +445,20 @@ fn yaml_list(items: &[String]) -> String {
     format!("[{}]", items.join(", "))
 }
 
+/// A label that can be indexed as a grouped Obsidian tag.
+/// Every label is also kept as text in the full tag groups.
+fn frontmatter_tag(group: &str, name: &str) -> Option<String> {
+    let label = name.split_whitespace().collect::<Vec<_>>().join("-");
+    if label.is_empty()
+        || !label
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-'))
+    {
+        return None;
+    }
+    Some(format!("{group}/{label}"))
+}
+
 /// The page URL as a bracketed link destination. The canonical URL is
 /// host-normalized, but the page chooses it, and WHATWG serialization leaves
 /// a backtick, `$`, `!`, `[` and `]` raw in the query. Those become numeric
@@ -546,12 +561,12 @@ fn portable_note(note: &str) -> String {
 
 /// The summary file (spec §7.1, DESIGN.md §5.2): the `brauser:` identity
 /// block, the answer's fields as frontmatter, then a body of links, the
-/// labels line, entities, the description and assessment, and related
+/// labels line, tags, the description and assessment, and related
 /// notes.
 ///
 /// Agent text is made inert where it lands (DESIGN.md §5.2 step 6):
 /// frontmatter values through `yaml_text`; single-line fields (type,
-/// category, importance reason, entities, related notes) through
+/// category, importance reason, tags, related notes) through
 /// `markdown::inline`, or as wikilinks in the `Wikilink` style;
 /// `description` and `assessment` through `markdown::neutralize_remote`,
 /// each starting a line right after a host-written newline. The identity
@@ -564,12 +579,12 @@ pub fn render_summary(doc: &SummaryDocument<'_>, style: LinkStyle) -> String {
         RecordKeyKind::Url => "url_id",
         RecordKeyKind::Artifact => "artifact_id",
     };
-    let entities = &answer.entities;
+    let tags = &answer.tags;
     let groups = [
-        ("technologies", "Technologies", &entities.technologies),
-        ("products", "Products", &entities.products),
-        ("people", "People", &entities.people),
-        ("companies", "Companies", &entities.companies),
+        ("technologies", "Technologies", &tags.technologies),
+        ("products", "Products", &tags.products),
+        ("people", "People", &tags.people),
+        ("companies", "Companies", &tags.companies),
     ];
 
     let mut out = String::new();
@@ -585,46 +600,58 @@ pub fn render_summary(doc: &SummaryDocument<'_>, style: LinkStyle) -> String {
             crate::markdown::yaml_strings(names)
         ));
     }
-    out.push_str(&format!(
-        "canonical_url: {}\n",
-        yaml_string(doc.canonical_url)
-    ));
-    out.push_str(&format!("title: {}\n", yaml_text(doc.title)));
-    out.push_str(&format!(
-        "summarized_at: {}\n",
-        yaml_text(doc.summarized_at)
-    ));
-    if !answer.overview.is_empty() {
-        out.push_str(&format!("overview: {}\n", yaml_text(&answer.overview)));
-    }
-    out.push_str(&format!(
-        "document_type: {}\n",
-        yaml_text(&answer.document_type)
-    ));
-    out.push_str(&format!("category: {}\n", yaml_text(&answer.category)));
-    out.push_str(&format!(
-        "importance: {}\n",
-        importance_str(answer.importance.level)
-    ));
-    out.push_str(&format!("keywords: {}\n", yaml_list(&answer.keywords)));
-    out.push_str("entities:\n");
-    for (key, _, items) in &groups {
-        out.push_str(&format!("  {key}: {}\n", yaml_list(items)));
-    }
+    // Render the bundled layout with encoded values. Keep the ownership block
+    // above and the session keys below in the host.
+    let overview = if answer.overview.is_empty() {
+        String::new()
+    } else {
+        format!("overview: {}\n", yaml_text(&answer.overview))
+    };
+    let mut seen = HashSet::new();
+    let native_tags: Vec<_> = groups
+        .iter()
+        .flat_map(|(group, _, items)| {
+            items
+                .iter()
+                .filter_map(move |name| frontmatter_tag(group, name))
+        })
+        .filter(|tag| seen.insert(tag.to_lowercase()))
+        .collect();
+    let tag_groups: String = groups
+        .iter()
+        .map(|(key, _, items)| format!("  {key}: {}\n", yaml_list(items)))
+        .collect();
     let metadata = &answer.metadata;
+    let mut metadata_fields = String::new();
     if !metadata.authors.is_empty() || metadata.values().next().is_some() {
-        out.push_str("metadata:\n");
+        metadata_fields.push_str("metadata:\n");
         if !metadata.authors.is_empty() {
-            out.push_str(&format!("  authors: {}\n", yaml_list(&metadata.authors)));
+            metadata_fields.push_str(&format!("  authors: {}\n", yaml_list(&metadata.authors)));
         }
         for (key, value) in metadata.values() {
-            out.push_str(&format!("  {key}: {}\n", yaml_text(value)));
+            metadata_fields.push_str(&format!("  {key}: {}\n", yaml_text(value)));
         }
     }
-    if let Some(scope) = answer.read_scope {
-        out.push_str(&format!("read_scope: {}\n", scope.as_str()));
-    }
-    out.push_str(&format!("harness: {}\n", harness_str(doc.harness)));
+    let read_scope = answer
+        .read_scope
+        .map(|scope| format!("read_scope: {}\n", scope.as_str()))
+        .unwrap_or_default();
+    out.push_str(&format!(
+        include_str!("standards/frontmatter.md"),
+        canonical_url = yaml_string(doc.canonical_url),
+        title = yaml_text(doc.title),
+        summarized_at = yaml_text(doc.summarized_at),
+        overview = overview,
+        document_type = yaml_text(&answer.document_type),
+        category = yaml_text(&answer.category),
+        importance = importance_str(answer.importance.level),
+        keywords = yaml_list(&answer.keywords),
+        tags = yaml_list(&native_tags),
+        tag_groups = tag_groups,
+        metadata = metadata_fields,
+        read_scope = read_scope,
+        harness = harness_str(doc.harness),
+    ));
     match &doc.session {
         SessionLink::CodexThread(id) => out.push_str(&format!(
             "thread: {}\n",
@@ -659,20 +686,20 @@ pub fn render_summary(doc: &SummaryDocument<'_>, style: LinkStyle) -> String {
         importance_str(answer.importance.level),
         inline(&answer.importance.reason, MAX_REASON_CHARS),
     ));
-    let entity = |name: &String| match style {
-        LinkStyle::Relative => inline(name, MAX_ENTITY_CHARS),
-        LinkStyle::Wikilink => wikilink_or_text(name, name, MAX_ENTITY_CHARS),
+    let tag = |name: &String| match style {
+        LinkStyle::Relative => inline(name, bundled().tags.max_chars),
+        LinkStyle::Wikilink => wikilink_or_text(name, name, bundled().tags.max_chars),
     };
     let lines: Vec<String> = groups
         .iter()
         .filter(|(_, _, items)| !items.is_empty())
         .map(|(_, label, items)| {
-            let names: Vec<String> = items.iter().map(entity).collect();
+            let names: Vec<String> = items.iter().map(tag).collect();
             format!("{label}: {}", names.join(", "))
         })
         .collect();
     if !lines.is_empty() {
-        out.push_str(&format!("**Entities:** {}\n\n", lines.join(" · ")));
+        out.push_str(&format!("**Tags:** {}\n\n", lines.join(" · ")));
     }
     if !answer.keywords.is_empty() {
         let keywords: Vec<String> = answer
@@ -1450,7 +1477,7 @@ mod tests {
         assert_eq!(vault.sweep_stale_temporaries().unwrap(), 0);
     }
 
-    use crate::answer::{Entities, Importance, Metadata, ReadScope, Reference, SummaryAnswer};
+    use crate::answer::{Importance, Metadata, ReadScope, Reference, SummaryAnswer, Tags};
     use crate::markdown::{neutralize_remote, yaml_string};
     use brauser_protocol::{HarnessId, ImportanceLevel};
 
@@ -1479,7 +1506,7 @@ mod tests {
             access: crate::answer::Access::Ok,
             document_type: "specification".into(),
             category: "technical specification".into(),
-            entities: Entities {
+            tags: Tags {
                 technologies: vec!["Rust".into(), "SQLite".into()],
                 products: vec!["Widget".into()],
                 people: vec![],
@@ -1706,7 +1733,8 @@ mod tests {
              category: \"technical specification\"\n\
              importance: high\n\
              keywords: [\"widget api\", \"wire format\"]\n\
-             entities:\n  technologies: [\"Rust\", \"SQLite\"]\n  products: [\"Widget\"]\n  people: []\n  companies: [\"Acme\"]\n\
+             tags: [\"technologies/Rust\", \"technologies/SQLite\", \"products/Widget\", \"companies/Acme\"]\n\
+             tag_groups:\n  technologies: [\"Rust\", \"SQLite\"]\n  products: [\"Widget\"]\n  people: []\n  companies: [\"Acme\"]\n\
              metadata:\n  authors: [\"Ann Lee\"]\n  status: \"approved\"\n  updated: \"2026-10-01\"\n\
              read_scope: whole\n\
              harness: codex\n\
@@ -1718,7 +1746,7 @@ mod tests {
              \n\
              **Type:** specification · **Category:** technical specification · **Importance:** high — It defines the widget API. · **Read:** whole artifact\n\
              \n\
-             **Entities:** Technologies: Rust, SQLite · Products: Widget · Companies: Acme\n\
+             **Tags:** Technologies: Rust, SQLite · Products: Widget · Companies: Acme\n\
              \n\
              **Keywords:** widget api, wire format\n\
              \n\
@@ -1747,12 +1775,30 @@ mod tests {
     }
 
     #[test]
-    fn empty_entity_groups_and_related_notes_are_left_out() {
+    fn native_tags_are_flat_and_keep_original_names_in_the_groups() {
+        let key = url_record_key(PAGE_URL).unwrap();
+        let mut answer = answer();
+        answer.tags.technologies = vec!["Rust".into(), "rust".into(), "C++".into(), "数据".into()];
+        answer.tags.people = vec!["Ann Lee".into(), "Ann-Lee".into(), "Name/Other".into()];
+        let rendered = render_summary(
+            &document(&key, &answer, "Page note".into()),
+            LinkStyle::Wikilink,
+        );
+        assert!(rendered.contains(
+            "\ntags: [\"technologies/Rust\", \"technologies/数据\", \"products/Widget\", \"people/Ann-Lee\", \"companies/Acme\"]\n"
+        ));
+        assert!(rendered.contains(
+            "\ntag_groups:\n  technologies: [\"Rust\", \"rust\", \"C++\", \"数据\"]\n  products: [\"Widget\"]\n  people: [\"Ann Lee\", \"Ann-Lee\", \"Name/Other\"]\n"
+        ));
+    }
+
+    #[test]
+    fn empty_tag_groups_and_related_notes_are_left_out_of_the_body() {
         let (_root, vault) = fixed_vault();
         let key = url_record_key(PAGE_URL).unwrap();
         let mut answer = answer();
-        answer.entities.technologies.clear();
-        answer.entities.companies.clear();
+        answer.tags.technologies.clear();
+        answer.tags.companies.clear();
         let note_link = vault
             .note_link(&key, PAGE_URL, LinkStyle::Relative)
             .unwrap();
@@ -1760,17 +1806,17 @@ mod tests {
             &document(&key, &answer, note_link.clone()),
             LinkStyle::Relative,
         );
-        assert!(rendered.contains("\n**Entities:** Products: Widget\n"));
+        assert!(rendered.contains("\n**Tags:** Products: Widget\n"));
         assert!(rendered.contains("  technologies: []\n"));
 
-        answer.entities.products.clear();
+        answer.tags.products.clear();
         answer.related_notes.clear();
         answer.keywords.clear();
         answer.metadata = Metadata::default();
         answer.references.clear();
         let rendered = render_summary(&document(&key, &answer, note_link), LinkStyle::Relative);
         for absent in [
-            "**Entities:**",
+            "**Tags:**",
             "Related:",
             "**Keywords:**",
             "**Details:**",
@@ -1780,6 +1826,7 @@ mod tests {
             assert!(!rendered.contains(absent), "{absent}: {rendered}");
         }
         assert!(rendered.contains("\nkeywords: []\n"), "{rendered}");
+        assert!(rendered.contains("\ntags: []\n"), "{rendered}");
         assert!(rendered.ends_with(
             "**Importance:** high — It defines the widget API. · **Read:** whole artifact\n\n## Summary\nA spec for widgets.\n\n## Key points\n- Widgets use v2.\n- v1 is retired in May.\n\n## Assessment\nFills a gap in the widget notes.\n"
         ), "{rendered}");
@@ -1868,7 +1915,7 @@ mod tests {
             "{body}"
         );
         assert!(body.contains(
-            "\n**Entities:** Technologies: [[Rust]], [[SQLite]] · Products: [[Widget]] · Companies: [[Acme]]\n"
+            "\n**Tags:** Technologies: [[Rust]], [[SQLite]] · Products: [[Widget]] · Companies: [[Acme]]\n"
         ), "{body}");
         assert!(
             body.ends_with("\n\nRelated: [[projects/widget]]\n"),
@@ -1880,7 +1927,7 @@ mod tests {
 
         // An entity a wikilink cannot carry is written as escaped text.
         let mut odd = answer.clone();
-        odd.entities.technologies = vec!["[[]]".into(), "C#".into()];
+        odd.tags.technologies = vec!["[[]]".into(), "C#".into()];
         let rendered = render_summary(
             &document(
                 &key,
@@ -1944,7 +1991,7 @@ mod tests {
         let hostile = "a\"b\\c <img src=u> ![x](u) &amp; \u{7f}d\u{85}e\u{9b}f\u{1}g\nh\ti";
         answer.document_type = hostile.into();
         answer.category = hostile.into();
-        answer.entities.people = vec![hostile.into()];
+        answer.tags.people = vec![hostile.into()];
         let mut doc = document(
             &key,
             &answer,
@@ -2005,7 +2052,7 @@ mod tests {
         let mut answer = answer();
         answer.document_type = format!("x\"\nbrauser:\n  kind: page{forged_block}");
         answer.category = remote.into();
-        answer.entities.technologies = vec![remote.into(), forged_block.clone()];
+        answer.tags.technologies = vec![remote.into(), forged_block.clone()];
         answer.importance.reason = remote.into();
         answer.description = format!("{forged_block}{remote}");
         answer.assessment = format!("{remote}{forged_block}");
@@ -2043,14 +2090,30 @@ mod tests {
             assert!(owned_summary(rendered.as_bytes(), &key), "{rendered}");
             assert!(!owned_summary(rendered.as_bytes(), &other));
             let front = frontmatter(&rendered);
+            let keys: Vec<_> = front
+                .lines()
+                .filter(|line| !line.starts_with(' '))
+                .map(|line| line.split_once(':').expect("frontmatter key").0)
+                .collect();
             assert_eq!(
-                front.lines().filter(|line| *line == "brauser:").count(),
-                1,
-                "{front}"
-            );
-            assert_eq!(
-                front.lines().filter(|line| !line.starts_with(' ')).count(),
-                14,
+                keys,
+                [
+                    "brauser",
+                    "canonical_url",
+                    "title",
+                    "summarized_at",
+                    "overview",
+                    "document_type",
+                    "category",
+                    "importance",
+                    "keywords",
+                    "tags",
+                    "tag_groups",
+                    "metadata",
+                    "read_scope",
+                    "harness",
+                    "thread",
+                ],
                 "{front}"
             );
             // No remote resource can load from the body: no `<` but the
@@ -2168,7 +2231,7 @@ mod tests {
         let odd: Vec<String> = ["a\\", "%%x", "a%%b", "==hi==", "~~s~~", "100% sure"]
             .map(String::from)
             .to_vec();
-        answer.entities.technologies = odd.clone();
+        answer.tags.technologies = odd.clone();
         let rendered = render_summary(
             &document(
                 &key,
@@ -2181,7 +2244,7 @@ mod tests {
         );
         let mut expected: Vec<String> = odd[..5]
             .iter()
-            .map(|name| inline(name, MAX_ENTITY_CHARS))
+            .map(|name| inline(name, bundled().tags.max_chars))
             .collect();
         expected.push("[[100% sure]]".into());
         assert!(
