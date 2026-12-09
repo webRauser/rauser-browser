@@ -781,7 +781,7 @@ test("an unreadable host config gives file repair guidance without offering the 
       }),
     },
   });
-  await openSettings();
+  await openSettings({ connected: false });
   assert.ok(statusText().includes(issue));
   assert.equal(env.elements.get("choose-folder").hidden, true);
   assert.equal(env.elements.get("choose-capture-folder").hidden, true);
