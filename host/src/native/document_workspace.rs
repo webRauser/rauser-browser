@@ -1,4 +1,4 @@
-//! Read-only search state for one native messaging connection.
+//! Search state and checked previews for one native messaging connection.
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -18,8 +18,10 @@ use crate::config::ConfigStore;
 use crate::layout::{ARTIFACTS_DIR, LATER_DIR, LOGS_DIR, SUMMARIES_DIR};
 use crate::presentation::plain_line;
 use crate::summary::{owned_summary, reader_content, summary_filename, summary_identity};
-use crate::vault::stash_search::{Inspection, Occupant};
-use crate::vault::{open_plain_child, open_selected_root};
+use crate::vault::open_selected_root;
+use crate::vault::stash_search::{Inspection, Occupant, same_occupant};
+
+mod shortlist;
 
 const BATCH_RESULTS: usize = 16;
 const BATCH_STEPS: usize = 192;
@@ -32,7 +34,10 @@ const MAX_DEPTH: usize = 32;
 const TITLE_LIMIT: usize = 240;
 
 #[derive(Default)]
-pub(super) struct Workspace(Option<Scan>);
+pub(super) struct Workspace {
+    scan: Option<Scan>,
+    proof: Option<shortlist::Proof>,
+}
 
 impl Workspace {
     pub(super) fn search(
@@ -56,24 +61,27 @@ impl Workspace {
         }
         let query = CaseMapper::new().fold_string(query).into_owned();
         if !refresh_config(config) {
+            self.proof = None;
             return unavailable(id);
         }
         let summaries_only = request.summaries_only.unwrap_or(false);
         let roots = Roots::open(config, summaries_only);
         if let Some(cursor) = request.scan_id {
-            if !self.0.as_ref().is_some_and(|scan| {
-                scan.id == cursor
-                    && scan.resumable
-                    && scan.query == query
-                    && scan.summaries_only == summaries_only
-                    && scan.current(config, &roots)
-            }) {
+            let Some(scan) = self.scan.as_ref().filter(|scan| scan.id == cursor) else {
+                return stale(id);
+            };
+            if !scan.resumable || scan.query != query || scan.summaries_only != summaries_only {
+                return stale(id);
+            }
+            if !scan.current(config, &roots) {
+                self.proof = None;
                 return stale(id);
             }
         } else {
-            self.0 = Some(Scan::new(config, &roots, query, summaries_only));
+            self.proof = None;
+            self.scan = Some(Scan::new(config, &roots, query, summaries_only));
         }
-        let Some(scan) = &mut self.0 else {
+        let Some(scan) = &mut self.scan else {
             return stale(id);
         };
 
@@ -87,18 +95,27 @@ impl Workspace {
         {
             scan.locations.truncate(accepted);
             scan.resumable = false;
+            self.proof = None;
             return stale(id);
         }
         Response::DocumentWorkspaceBatch(batch)
     }
 
     pub(super) fn read(
-        &self,
+        &mut self,
         config: &mut ConfigStore,
         request: ReadWorkspaceDocumentRequest,
     ) -> Response {
         let id = &request.request_id;
-        let Some(scan) = self.0.as_ref().filter(|scan| scan.id == request.scan_id) else {
+        self.proof = None;
+        let profile = match request.shortlist_profile_key.as_deref() {
+            Some(key) => match shortlist::profile_digest(key) {
+                Some(profile) => Some(profile),
+                None => return shortlist::invalid(id),
+            },
+            None => None,
+        };
+        let Some(scan) = self.scan.as_ref().filter(|scan| scan.id == request.scan_id) else {
             return stale(id);
         };
         let Some(found) = scan.locations.get(request.id as usize) else {
@@ -120,15 +137,22 @@ impl Workspace {
         if scan.source_identity(found.kind) != Some(&root_id) {
             return stale(id);
         }
-        let Ok((bytes, _)) = read_checked(&root, &found.path) else {
+        let Ok(read) = read_checked(&root, &found.path) else {
             return stale(id);
         };
-        if found.digest != digest(&bytes) {
+        if found.digest != digest(&read.bytes)
+            || found
+                .instance
+                .zip(read.instance)
+                .is_some_and(|(a, b)| a != b)
+        {
             return stale(id);
         }
-        let Some(document) = document(found.kind, &found.path, &bytes) else {
+        let Some(document) = document(found.kind, &found.path, &read.bytes) else {
             return stale(id);
         };
+        let proof = profile
+            .and_then(|profile| shortlist::Proof::for_preview(config, profile, found, &read));
         if !refresh_config(config)
             || config.revision() != scan.revision
             || !Roots::open_source(config, found.kind)
@@ -137,14 +161,15 @@ impl Workspace {
         {
             return stale(id);
         }
-        let truncated = document.body.len() > PREVIEW_BYTES;
-        let end = document.body.floor_char_boundary(PREVIEW_BYTES);
+        self.proof = proof;
+        let (body, truncated) = preview_body(document.body);
         Response::WorkspaceDocument(WorkspaceDocument {
             protocol_version: PROTOCOL_VERSION,
             request_id: request.request_id,
-            body: document.body[..end].into(),
+            body: body.into(),
             source_url: document.source_url,
             truncated,
+            keep_token: self.proof.as_ref().map(shortlist::Proof::token),
         })
     }
 }
@@ -182,6 +207,13 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
+fn preview_body(body: &str) -> (&str, bool) {
+    (
+        &body[..body.floor_char_boundary(PREVIEW_BYTES)],
+        body.len() > PREVIEW_BYTES,
+    )
+}
+
 struct Roots {
     knowledge: Option<(Dir, String)>,
     summaries: Option<(Dir, String)>,
@@ -199,36 +231,12 @@ impl Roots {
         };
         let summaries = Self::open_summaries(config);
         let summaries_unavailable = summaries.is_err();
+        let (knowledge_is_managed, excluded) = if summaries_only {
+            (false, Vec::new())
+        } else {
+            knowledge_exclusions(config)
+        };
 
-        // Reserve Brauser's managed paths even if its selected home was
-        // replaced or is temporarily unavailable. The independent KB grant
-        // never authorizes those paths as ordinary knowledge-base files.
-        let mut knowledge_is_managed = false;
-        let mut excluded = Vec::new();
-        if !summaries_only
-            && let (Some(kb), Some(storage)) = (
-                config.knowledge_base_dir(),
-                config.snapshot().storage.as_ref(),
-            )
-        {
-            let home = Path::new(&storage.root);
-            for name in [
-                SUMMARIES_DIR,
-                ARTIFACTS_DIR,
-                LOGS_DIR,
-                LATER_DIR,
-                &storage.artifacts_dir,
-                &storage.log_dir,
-                &storage.later_dir,
-                storage.summaries_dir.as_deref().unwrap_or(SUMMARIES_DIR),
-            ] {
-                let managed = home.join(name);
-                knowledge_is_managed |= relative_to(&managed, &kb).is_some();
-                if let Some(path) = relative_to(&kb, &managed) {
-                    excluded.push(path);
-                }
-            }
-        }
         Self {
             knowledge,
             summaries: summaries.ok().flatten(),
@@ -302,13 +310,56 @@ impl Roots {
     }
 }
 
-fn relative_to(base: &Path, candidate: &Path) -> Option<PathBuf> {
-    if let Ok(relative) = candidate.strip_prefix(base) {
+// Reserve the managed locations even if the home grant no longer resolves.
+fn knowledge_exclusions(config: &ConfigStore) -> (bool, Vec<PathBuf>) {
+    let (Some(kb), Some(storage)) = (
+        config.knowledge_base_dir(),
+        config.snapshot().storage.as_ref(),
+    ) else {
+        return (false, Vec::new());
+    };
+    let home = Path::new(&storage.root);
+    let canonical_kb = kb.canonicalize().ok();
+    let mut whole = false;
+    let mut excluded = Vec::new();
+    for name in [
+        SUMMARIES_DIR,
+        ARTIFACTS_DIR,
+        LOGS_DIR,
+        LATER_DIR,
+        &storage.artifacts_dir,
+        &storage.log_dir,
+        &storage.later_dir,
+        storage.summaries_dir.as_deref().unwrap_or(SUMMARIES_DIR),
+    ] {
+        let managed = home.join(name);
+        whole |= strip_prefix(&kb, &managed).is_some();
+        if let Some(path) = strip_prefix(&managed, &kb) {
+            excluded.push(path);
+        }
+        if let (Some(kb), Ok(managed)) = (&canonical_kb, managed.canonicalize()) {
+            whole |= strip_prefix(kb, &managed).is_some();
+            if let Some(path) = strip_prefix(&managed, kb)
+                && !excluded.contains(&path)
+            {
+                excluded.push(path);
+            }
+        }
+    }
+    (whole, excluded)
+}
+
+fn strip_prefix(path: &Path, base: &Path) -> Option<PathBuf> {
+    if let Ok(relative) = path.strip_prefix(base) {
         return Some(relative.to_path_buf());
     }
-    let base = std::fs::canonicalize(base).ok()?;
-    let candidate = std::fs::canonicalize(candidate).ok()?;
-    candidate.strip_prefix(base).ok().map(Path::to_path_buf)
+    // Use the application's caseless path comparison on platforms where
+    // the same checkout may be reachable under different spellings.
+    #[cfg(any(target_os = "macos", windows))]
+    if crate::config::lower_components(path).starts_with(&crate::config::lower_components(base)) {
+        return Some(path.components().skip(base.components().count()).collect());
+    }
+    None
 }
 
 struct Scan {
@@ -330,6 +381,7 @@ struct Location {
     kind: Kind,
     path: PathBuf,
     digest: [u8; 32],
+    instance: Option<[u8; 32]>,
 }
 
 impl Scan {
@@ -409,12 +461,12 @@ impl Scan {
                 }
             };
             self.checked = self.checked.saturating_add(1);
-            let Ok((data, used)) = read_checked(root, &path) else {
+            let Ok(read) = read_checked(root, &path) else {
                 self.skipped = self.skipped.saturating_add(1);
                 continue;
             };
-            bytes += used;
-            let Some(doc) = document(kind, &path, &data) else {
+            bytes += read.reserved;
+            let Some(doc) = document(kind, &path, &read.bytes) else {
                 self.skipped = self.skipped.saturating_add(1);
                 continue;
             };
@@ -431,7 +483,8 @@ impl Scan {
             self.locations.push(Location {
                 kind,
                 path,
-                digest: digest(&data),
+                digest: digest(&read.bytes),
+                instance: read.instance,
             });
             self.limited = self.locations.len() == RESULT_LIMIT;
         }
@@ -486,7 +539,11 @@ impl Walk {
         let path = folder.path.join(name);
         let kind = entry.file_type()?;
         if kind.is_dir() && self.kind == Kind::Knowledge {
-            if excluded.contains(&path) || name == "node_modules" {
+            if excluded
+                .iter()
+                .any(|reserved| strip_prefix(&path, reserved).is_some())
+                || name == "node_modules"
+            {
                 return Ok(None);
             }
             if self.dirs.len() >= MAX_DEPTH {
@@ -512,15 +569,17 @@ impl Walk {
 }
 
 fn open_child(parent: &Dir, name: &str) -> io::Result<Dir> {
+    let parent = parent.try_clone()?.into_std_file();
+    let opened = cap_primitives::fs::open_dir_nofollow(&parent, Path::new(name))?;
     #[cfg(windows)]
     {
-        use cap_std::fs::MetadataExt;
+        use std::os::windows::fs::MetadataExt;
         const REPARSE_POINT: u32 = 0x400;
-        if parent.symlink_metadata(name)?.file_attributes() & REPARSE_POINT != 0 {
+        if opened.metadata()?.file_attributes() & REPARSE_POINT != 0 {
             return Err(io::Error::other("document directory is a reparse point"));
         }
     }
-    open_plain_child(parent, name)
+    Ok(Dir::from_std_file(opened))
 }
 
 fn relative_dir(root: &Dir, path: &Path) -> io::Result<Dir> {
@@ -537,7 +596,11 @@ fn relative_dir(root: &Dir, path: &Path) -> io::Result<Dir> {
     Ok(dir)
 }
 
-fn read_checked(root: &Dir, path: &Path) -> anyhow::Result<(Vec<u8>, u64)> {
+fn checked_file<T>(
+    root: &Dir,
+    path: &Path,
+    operation: impl FnOnce(&Occupant<'_>) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let dir = relative_dir(root, path.parent().unwrap_or(Path::new("")))?;
     let name = path
         .file_name()
@@ -548,8 +611,38 @@ fn read_checked(root: &Dir, path: &Path) -> anyhow::Result<(Vec<u8>, u64)> {
     };
     let reserved = file.reservation();
     anyhow::ensure!(reserved <= FILE_BYTES + 1, "document exceeds size limit");
-    let bytes = file.read()?;
-    Ok((bytes, reserved))
+    operation(&file)
+}
+
+struct CheckedRead {
+    bytes: Vec<u8>,
+    reserved: u64,
+    metadata: cap_std::fs::Metadata,
+    instance: Option<[u8; 32]>,
+}
+
+impl CheckedRead {
+    fn still_named(&self, root: &Dir, path: &Path) -> bool {
+        self.instance.is_some()
+            && checked_file(root, path, |file| {
+                let (opened, metadata) = file.open_checked()?;
+                Ok(same_occupant(&self.metadata, &metadata)?
+                    && self.instance == shortlist::instance(&opened.into_std()))
+            })
+            .unwrap_or(false)
+    }
+}
+
+fn read_checked(root: &Dir, path: &Path) -> anyhow::Result<CheckedRead> {
+    checked_file(root, path, |file| {
+        let (bytes, opened, metadata) = file.read_opened()?;
+        Ok(CheckedRead {
+            reserved: file.reservation(),
+            metadata,
+            instance: shortlist::instance(&opened.into_std()),
+            bytes,
+        })
+    })
 }
 
 struct Document<'a> {

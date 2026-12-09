@@ -164,6 +164,10 @@ impl<'a> Occupant<'a> {
     }
 
     pub(crate) fn read(&self) -> Result<Vec<u8>> {
+        self.read_opened().map(|(bytes, ..)| bytes)
+    }
+
+    pub(crate) fn open_checked(&self) -> Result<(cap_std::fs::File, Metadata)> {
         let file = self.dir.open_with(&self.name, &content_open_options())?;
         #[cfg(windows)]
         {
@@ -182,13 +186,20 @@ impl<'a> Occupant<'a> {
             same_occupant(&self.inspected, &opened)?,
             "content changed before reading"
         );
+        Ok((file, opened))
+    }
+
+    /// Return the very handle that supplied the checked bytes so callers can
+    /// bind a reference without looking the same name up again.
+    pub(crate) fn read_opened(&self) -> Result<(Vec<u8>, cap_std::fs::File, Metadata)> {
+        let (file, opened) = self.open_checked()?;
         let mut bytes = Vec::new();
         (&file).take(self.reservation()).read_to_end(&mut bytes)?;
         ensure!(
             bytes.len() as u64 == opened.len() && same_occupant(&opened, &file.metadata()?)?,
             "content changed while reading"
         );
-        Ok(bytes)
+        Ok((bytes, file, opened))
     }
 
     pub(crate) fn read_summary(&self, key: &RecordKey) -> Result<FoundSummary> {
@@ -227,7 +238,7 @@ fn content_open_options() -> OpenOptions {
     options
 }
 
-fn same_occupant(first: &Metadata, second: &Metadata) -> io::Result<bool> {
+pub(crate) fn same_occupant(first: &Metadata, second: &Metadata) -> io::Result<bool> {
     if !second.is_file() || first.len() != second.len() || first.modified()? != second.modified()? {
         return Ok(false);
     }

@@ -388,6 +388,10 @@ pub fn request_kind(request: &Request) -> &'static str {
         Request::ReadSummary(_) => "read_summary",
         Request::SearchDocumentWorkspace(_) => "search_document_workspace",
         Request::ReadWorkspaceDocument(_) => "read_workspace_document",
+        Request::KeepWorkspaceDocument(_) => "keep_workspace_document",
+        Request::ListWorkspaceShortlist(_) => "list_workspace_shortlist",
+        Request::OpenWorkspaceShortlistItem(_) => "open_workspace_shortlist_item",
+        Request::RemoveWorkspaceShortlistItem(_) => "remove_workspace_shortlist_item",
         Request::GetKnowledgeSearch(_) => "get_knowledge_search",
         Request::SetKnowledgeSearch(_) => "set_knowledge_search",
         Request::SearchKnowledgeBase(_) => "search_knowledge_base",
@@ -1139,6 +1143,16 @@ fn dispatch(
         Request::ReadSummary(value) => read_summary(value, config),
         Request::SearchDocumentWorkspace(value) => workspace.search(config, value),
         Request::ReadWorkspaceDocument(value) => workspace.read(config, value),
+        Request::KeepWorkspaceDocument(value) => workspace.keep(config, value),
+        Request::ListWorkspaceShortlist(value) => {
+            document_workspace::Workspace::list(config, value)
+        }
+        Request::OpenWorkspaceShortlistItem(value) => {
+            document_workspace::Workspace::open(config, value)
+        }
+        Request::RemoveWorkspaceShortlistItem(value) => {
+            document_workspace::Workspace::remove(config, value)
+        }
         Request::GetKnowledgeSearch(value) => knowledge_search::get(config, value),
         Request::SetKnowledgeSearch(value) => knowledge_search::set(config, value),
         Request::SearchKnowledgeBase(value) => knowledge_search::search(config, value),

@@ -15,6 +15,7 @@ scripted-dialogs = []
 [dependencies]
 adapter-templates = { path = "../adapter-templates" }
 anyhow = "1"
+cap-primitives = "4.0"
 cap-std = "4.0"
 directories = "6"
 hex = "0.4"
@@ -46,8 +47,8 @@ uuid = { version = "1", features = ["v4"] }
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-# Safe native volume UUID reads; no mount cache or external command.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+# Safe native volume identification; no mount cache or external command.
 whichdisk = { version = "0.7", default-features = false }
 
 [target.'cfg(windows)'.dependencies]

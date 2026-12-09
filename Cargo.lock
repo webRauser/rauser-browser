@@ -75,6 +75,7 @@ dependencies = [
  "adapter-templates",
  "anyhow",
  "brauser-protocol",
+ "cap-primitives",
  "cap-std",
  "directories",
  "hex",
