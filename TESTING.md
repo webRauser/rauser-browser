@@ -56,6 +56,13 @@ For an external search connection, supply synthetic OpenAPI metadata and bounded
 Verify explicit POST authorization, a known result before activation, rejection of stale saves, and replay from a fresh configuration reader with a different query.
 The built-page test exercises the URL field, independent summary results while the provider is pending or offline, inert excerpts, web links, and the switch back to local search.
 
+For Shortlist, keep a local Markdown document and an owned summary from separate Views and reopen both with a fresh connection and the same disposable profile.
+Check that a separate profile starts empty, repeated Keep retains one entry, and keyboard removal leaves the source file readable.
+Replace a kept file with a different file containing the same bytes inside the original picked directory, then verify the reference requires a fresh Keep.
+Check changed and unavailable entries for visible or hidden identifying details after the next authority check.
+Exercise a replaced folder and a delayed or failing configured API while an independently authorized summary remains readable.
+Count View searches and provider requests from the cold Shortlist route and its reader.
+
 ## Brauser Stash
 
 Use a temporary selected home and synthetic pages for Stash checks.
