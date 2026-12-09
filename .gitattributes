@@ -18,6 +18,7 @@ CookieFeature.md merge=union
 # SUMMARY.md is compiled into the host as the summary prompt; its template
 # delimiters are LF-only, so never let a checkout convert it to CRLF.
 SUMMARY.md text eol=lf
+host/src/standards/*.md text eol=lf
 
 # generate-starters.mjs writes these as LF, and --check normalises a CRLF
 # checkout before comparing so it never flags one on its own; other checks
