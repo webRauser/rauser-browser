@@ -96,7 +96,7 @@ test("ci.yml runs the script after the wait, with the token and actions: read it
   const step = changes.split("- name: Skip a main push a newer push replaced")[1];
   assert.match(step, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
   assert.match(step, /GH_TOKEN: \$\{\{ github\.token \}\}/);
-  assert.match(step, /sleep 60\n\s+node scripts\/ci-superseded\.mjs/);
+  assert.match(step, /sleep 15\n\s+node scripts\/ci-superseded\.mjs/);
 });
 
 // Review N4: the command itself (env, execFileSync, the GITHUB_OUTPUT append)

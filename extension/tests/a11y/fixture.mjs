@@ -426,6 +426,7 @@ export async function browserFixture(t, pageName, state = "configured", options 
   await routeFixturePages(t, context);
   await seedFixtureTheme(context, options.colorScheme ?? "light");
   const page = await context.newPage();
+  if (options.controlTime) await page.clock.install();
   page.setDefaultTimeout(10_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
