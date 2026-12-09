@@ -645,6 +645,25 @@ function isStashItem(value: unknown): boolean {
     typeof value.done === "boolean" && (value.summary === null || isStashSummary(value.summary));
 }
 
+function isShortlistId(value: unknown): boolean {
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+}
+
+function isShortlistEntry(value: unknown): value is Record<string, unknown> {
+  if (!isPlainObject(value) || !isShortlistId(value.id)) return false;
+  if (value.state === "ready") {
+    return hasExactKeys(value, ["id", "state", "title", "kind"]) &&
+      boundedScalars(value.title, 240, 1) && (value.kind === "knowledge" || value.kind === "summary");
+  }
+  return (value.state === "changed" || value.state === "unavailable") && hasExactKeys(value, ["id", "state"]);
+}
+
+function isWorkspacePreview(value: Record<string, unknown>): boolean {
+  return isBoundedString(value.body, 131072) &&
+    (value.source_url === null || isBoundedString(value.source_url, 8192, 1)) && typeof value.truncated === "boolean";
+}
+
 export function isResponseShape(value: Record<string, unknown>): boolean {
   switch (value.type) {
     case "error":
@@ -901,10 +920,23 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
             (hit.kind === "knowledge" || hit.kind === "summary") &&
             boundedScalars(hit.title, 240, 1) && boundedScalars(hit.path, 1024, 1) && boundedScalars(hit.snippet, 200);
         });
-    case "workspace_document":
-      return hasExactKeys(value, ["type", "protocol_version", "request_id", "body", "source_url", "truncated"]) &&
-        isBoundedString(value.body, 131072) && (value.source_url === null || isBoundedString(value.source_url, 8192, 1)) &&
-        typeof value.truncated === "boolean";
+    case "workspace_document": {
+      const keys = ["type", "protocol_version", "request_id", "body", "source_url", "truncated"];
+      if (value.keep_token !== undefined) keys.push("keep_token");
+      return hasExactKeys(value, keys) && isWorkspacePreview(value) &&
+        (value.keep_token === undefined || isShortlistId(value.keep_token));
+    }
+    case "workspace_shortlist":
+      return hasExactKeys(value, ["type", "protocol_version", "request_id", "items"]) &&
+        isBoundedList(value.items, 32, isShortlistEntry);
+    case "workspace_shortlist_document":
+      return hasExactKeys(value, ["type", "protocol_version", "request_id", "entry", "body", "source_url", "truncated"]) &&
+        isShortlistEntry(value.entry) && (value.entry.state === "ready"
+          ? isWorkspacePreview(value)
+          : value.body === null && value.source_url === null && value.truncated === false);
+    case "workspace_document_kept":
+    case "workspace_shortlist_removed":
+      return hasExactKeys(value, ["type", "protocol_version", "request_id", "id"]) && isShortlistId(value.id);
     case "summary_read":
       return hasExactKeys(value, ["type", "protocol_version", "request_id", "source_url", "title", "body"]) &&
         isBoundedString(value.source_url, 8192, 1) &&

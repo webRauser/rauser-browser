@@ -12,19 +12,25 @@
       <header class="workspace-header">
         <h1>Document Workspace</h1>
         <div class="workspace-controls">
-          <label for="saved-view">Saved View</label>
-          <select id="saved-view" disabled><option value="">Choose a View</option></select>
-          <button id="workspace-refresh" type="button" disabled>Refresh</button>
+          <div class="workspace-controls" id="view-controls">
+            <label for="saved-view">Saved View</label>
+            <select id="saved-view" disabled><option value="">Choose a View</option></select>
+            <button id="workspace-refresh" type="button" disabled>Refresh</button>
+          </div>
+          <button id="open-shortlist" type="button">Shortlist</button>
+          <button id="back-to-view" type="button" hidden>Back to Views</button>
           <a href="options.html#knowledge-base-search" target="_blank" rel="noopener">Search settings</a>
           <button type="button" data-theme-toggle aria-pressed="true" title="Switch to light mode">Dark mode</button>
         </div>
       </header>
-      <p id="workspace-status" class="workspace-status" role="status">Loading saved Views…</p>
-      <p id="workspace-provider-status" class="workspace-status" role="status" hidden></p>
+      <div id="view-status">
+        <p id="workspace-status" class="workspace-status" role="status">Loading saved Views…</p>
+        <p id="workspace-provider-status" class="workspace-status" role="status" hidden></p>
+      </div>
       <div class="workspace" id="workspace" hidden>
-        <section class="document-library" aria-labelledby="matches-heading">
+        <section class="document-library" id="matches" aria-labelledby="matches-heading">
           <h2 id="matches-heading">Matches</h2>
-          <div class="results-scroll">
+          <div class="results-scroll" id="view-results-scroll">
             <section id="knowledge-results" hidden aria-labelledby="knowledge-heading">
               <h3 id="knowledge-heading">Knowledge base</h3>
               <ul id="knowledge-list"></ul>
@@ -35,11 +41,24 @@
             </section>
           </div>
         </section>
-        <section class="document-reader" aria-labelledby="preview-heading">
+        <section class="document-library" id="shortlist-pane" aria-labelledby="shortlist-heading" hidden>
+          <h2 id="shortlist-heading" tabindex="-1">Shortlist</h2>
+          <div class="results-scroll">
+            <p id="shortlist-status" role="status"></p>
+            <button id="shortlist-retry" type="button" hidden>Retry Shortlist</button>
+            <ul id="shortlist-list" aria-label="Kept documents" hidden></ul>
+          </div>
+        </section>
+        <section class="document-reader" id="workspace-reader" aria-labelledby="preview-heading">
           <header>
-            <h2 id="preview-heading">Preview</h2>
+            <h2 id="preview-heading" tabindex="-1">Preview</h2>
             <p id="preview-path" class="document-path" hidden></p>
-            <a id="preview-source" target="_blank" rel="noopener noreferrer" hidden>Open source</a>
+            <div class="reader-actions">
+              <a id="preview-source" target="_blank" rel="noopener noreferrer" hidden>Open source</a>
+              <button id="workspace-keep" type="button" hidden>Keep</button>
+              <button id="back-to-shortlist" type="button" hidden>Back to Shortlist</button>
+            </div>
+            <p id="keep-status" role="status"></p>
           </header>
           <div class="reader-scroll" tabindex="0" role="region" aria-label="Document text">
             <p id="preview-status" role="status">Select a match to read it.</p>

@@ -2,6 +2,8 @@ import type { KnowledgeSearchStatus } from "../protocol/ts/generated.js";
 import { HostClient, HostError, newRequestId, PROTOCOL_VERSION, UNSUPPORTED_REQUEST_TEXT } from "./native.js";
 import { describe, element } from "./settings.js";
 
+export const KNOWLEDGE_SEARCH_CHANGE_CHANNEL = "brauser-knowledge-search-changed";
+
 export function readKnowledgeSearch(host: HostClient): Promise<KnowledgeSearchStatus> {
   return host.call({
     type: "get_knowledge_search", protocol_version: PROTOCOL_VERSION, request_id: newRequestId(),
@@ -72,6 +74,14 @@ export function knowledgeSearchSettings(host: HostClient): () => Promise<void> {
         expected_revision: saved.revision, url, ...(url && query ? { sample_query: query } : {}),
         ...(url && allowPost.checked ? { allow_post: true } : {}),
       }, "knowledge_search_status");
+      // This setting has its own native revision, separate from the worker's policy lease.
+      try {
+        const changes = new BroadcastChannel(KNOWLEDGE_SEARCH_CHANGE_CHANNEL);
+        changes.postMessage(null);
+        changes.close();
+      } catch {
+        // The native save is already committed. Workspace also rechecks when it regains focus.
+      }
       endpoint.value = saved.url ?? "";
       showActive(saved.sample_title);
     } catch (error) {
