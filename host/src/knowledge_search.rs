@@ -119,7 +119,7 @@ impl Settings {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(empty()),
             Err(_) => return Err(UNREADABLE_SETTINGS),
         };
-        let bytes = match Occupant::inspect(&directory, SETTINGS_FILE.into())
+        let bytes = match Occupant::inspect_replaceable_settings(&directory, SETTINGS_FILE.into())
             .map_err(|_| UNREADABLE_SETTINGS)?
         {
             Inspection::Absent => return Ok(empty()),

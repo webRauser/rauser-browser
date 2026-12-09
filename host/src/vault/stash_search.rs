@@ -125,12 +125,26 @@ pub(crate) struct Occupant<'a> {
     dir: &'a Dir,
     name: String,
     inspected: Metadata,
+    options: OpenOptions,
     #[cfg(windows)]
     held: cap_std::fs::File,
 }
 
 impl<'a> Occupant<'a> {
     pub(crate) fn inspect(dir: &'a Dir, name: String) -> Result<Inspection<Self>> {
+        Self::inspect_with(dir, name, content_open_options(false))
+    }
+
+    /// Published settings are replaced as a whole. Permit the writer's rename
+    /// while still refusing in-place writes and checking the opened file.
+    pub(crate) fn inspect_replaceable_settings(
+        dir: &'a Dir,
+        name: String,
+    ) -> Result<Inspection<Self>> {
+        Self::inspect_with(dir, name, content_open_options(true))
+    }
+
+    fn inspect_with(dir: &'a Dir, name: String, options: OpenOptions) -> Result<Inspection<Self>> {
         let inspected = match dir.symlink_metadata(&name) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Inspection::Absent),
@@ -142,8 +156,7 @@ impl<'a> Occupant<'a> {
         #[cfg(windows)]
         let held = {
             // Hold the regular object before content-budget calculation.
-            // The Windows share mode excludes conflicting writes and renames.
-            let file = dir.open_with(&name, &content_open_options())?;
+            let file = dir.open_with(&name, &options)?;
             ensure!(
                 same_occupant(&inspected, &file.metadata()?)?,
                 "content changed before inspection"
@@ -154,6 +167,7 @@ impl<'a> Occupant<'a> {
             dir,
             name,
             inspected,
+            options,
             #[cfg(windows)]
             held,
         }))
@@ -168,7 +182,7 @@ impl<'a> Occupant<'a> {
     }
 
     pub(crate) fn open_checked(&self) -> Result<(cap_std::fs::File, Metadata)> {
-        let file = self.dir.open_with(&self.name, &content_open_options())?;
+        let file = self.dir.open_with(&self.name, &self.options)?;
         #[cfg(windows)]
         {
             let held = self.held.try_clone()?.into_std();
@@ -217,13 +231,14 @@ impl<'a> Occupant<'a> {
     }
 }
 
-fn content_open_options() -> OpenOptions {
+fn content_open_options(allow_replace: bool) -> OpenOptions {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use cap_std::fs::OpenOptionsExt;
         use rustix::fs::OFlags;
+        let _ = allow_replace; // Unix already permits renaming an open file.
         options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
     }
     #[cfg(windows)]
@@ -231,9 +246,10 @@ fn content_open_options() -> OpenOptions {
         use cap_std::fs::OpenOptionsExt;
         const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         const SHARE_READ: u32 = 0x0000_0001;
+        const SHARE_DELETE: u32 = 0x0000_0004;
         options
             .custom_flags(OPEN_REPARSE_POINT)
-            .share_mode(SHARE_READ);
+            .share_mode(SHARE_READ | if allow_replace { SHARE_DELETE } else { 0 });
     }
     options
 }
