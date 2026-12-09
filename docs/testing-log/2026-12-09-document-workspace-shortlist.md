@@ -1,0 +1,6 @@
+## 2026-12-09 — Shortlist source recovery and isolation
+
+- The built browser fixture passed seven Workspace cases, including cross-View Keep, duplicate handling, direct opening, late replies, keyboard removal, and ordinary preview with an older host. Shortlist passed axe in light and dark with zero violations and zero incomplete checks. The fixture simulates native replies.
+- The native lane ran 59 focused cases across Shortlist and the affected reader and settings code. Its passed cases include identical-content replacement, revoked sources, current provider mode, concurrent Keep, and profile separation. Windows compilation passed. The Windows runtime check belongs to platform CI.
+- A separate two-source trial ran the built page in a disposable headless Chrome profile with a storage fixture and a real scripted native host. Closing and restarting the browser and host, then opening Shortlist, recovered both intended sources with one list and two opens. There were zero View searches or provider requests. A second profile started empty. With the API active or the kept file replaced with identical bytes, the affected item was redacted and the saved summary still opened.
+- The prior native host served the ordinary Workspace preview after rejecting the optional Keep field. Its Shortlist action showed update guidance in the built browser.
