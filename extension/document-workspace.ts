@@ -300,20 +300,23 @@ function shortlistRow(entry: WorkspaceShortlistEntry, index: number): HTMLLIElem
   const row = document.createElement("li");
   row.className = "shortlist-entry";
   if (entry.state === "ready") {
+    const details = document.createElement("div");
+    details.className = "shortlist-entry-main";
     const open = document.createElement("button");
     open.type = "button";
     open.className = "match";
     open.setAttribute("aria-label", `Open ${entry.title}`);
     const title = document.createElement("strong");
     title.textContent = entry.title ?? "";
-    const kind = document.createElement("span");
+    const kind = document.createElement("p");
     kind.className = "document-path";
     kind.textContent = entry.kind === "knowledge" ? "Knowledge base" : "Saved summary";
     kind.id = `shortlist-kind-${entry.id}`;
     open.setAttribute("aria-describedby", kind.id);
-    open.append(title, kind);
+    open.append(title);
     open.addEventListener("click", () => { void openShortlistItem(entry.id, row, open); });
-    row.append(open);
+    details.append(open, kind);
+    row.append(details);
   } else {
     const description = document.createElement("div");
     const label = document.createElement("strong");

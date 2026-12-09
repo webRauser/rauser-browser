@@ -85,6 +85,8 @@ button:hover:enabled { background: var(--brauser-hover); }
   padding: 4px;
 }
 .shortlist-entry > div { padding: 5px 10px; overflow-wrap: anywhere; }
+.shortlist-entry > .shortlist-entry-main { padding: 0; }
+.shortlist-entry-main > .document-path { padding-inline: 11px; }
 .shortlist-entry [aria-disabled="true"], #workspace-keep[aria-disabled="true"] { opacity: .7; }
 .results-scroll, .reader-scroll {
   overflow: auto;
