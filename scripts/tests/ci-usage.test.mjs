@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 
 const read = (rel) => readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const CI = read(".github/workflows/ci.yml");
+const BUILD_OS = read(".github/workflows/build-os.yml");
 const DOCTOR = read(".github/workflows/pr-doctor.yml");
 
 /** The text of one top-level job of ci.yml, from its key to the next job. */
@@ -84,6 +85,12 @@ test("both accessibility suites feed the gate, with the native build in the shar
   assert.match(a11y, /if: matrix\.suite == 'browser'\n +run: npm run test:a11y/);
   assert.match(a11y, /if: matrix\.suite == 'shared-stash'\n +run: node --test extension\/tests\/a11y\/stash-shared-profiles\.test\.mjs/);
   assert.match(job("build-gate"), /A11Y: \$\{\{ needs\.a11y\.result \}\}/);
+});
+
+test("the platform jobs use one fully pinned checkout revision", () => {
+  const revisions = [...BUILD_OS.matchAll(/^ +- uses: actions\/checkout@(\S+)/gm)].map((match) => match[1]);
+  assert.equal(new Set(revisions).size, 1);
+  assert.match(revisions[0], /^[0-9a-f]{40}$/);
 });
 
 test("the PR doctor's cron is hourly and every CI completion but a cancelled one wakes the keeper", () => {
