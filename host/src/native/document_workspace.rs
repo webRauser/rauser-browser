@@ -409,8 +409,8 @@ fn same_directory(left: &Dir, right: &Dir) -> io::Result<bool> {
     }
     #[cfg(windows)]
     {
-        let left = winapi_util::file::information(&left.try_clone()?.into_std_file())?;
-        let right = winapi_util::file::information(&right.try_clone()?.into_std_file())?;
+        let left = winapi_util::file::information(left.try_clone()?.into_std_file())?;
+        let right = winapi_util::file::information(right.try_clone()?.into_std_file())?;
         Ok(left.file_index() != 0
             && (left.volume_serial_number(), left.file_index())
                 == (right.volume_serial_number(), right.file_index()))
