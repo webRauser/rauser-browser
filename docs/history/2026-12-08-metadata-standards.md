@@ -10,3 +10,4 @@ The implementation uses a Rust-checked layout with the existing YAML encoders. T
 Code review identified Obsidian's flat `tags` requirement and a scripted service fixture that still compared the private record with the raw model response.
 The saved layout uses indexable tags and keeps the exact names in `tag_groups`.
 The service fixture compares the previous private record key separately from the latest agent answer.
+The prompt follow-up limits retrieval to incomplete captures and keeps usable partial summaries when further access is blocked.
