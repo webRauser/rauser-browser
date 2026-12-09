@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { a11yBrowser } from "../../../scripts/a11y-browser.mjs";
-import { ORIGIN, PAGE_URL, activate, audit, focused, installChrome, routeFixturePages } from "./fixture.mjs";
+import { ORIGIN, PAGE_URL, activate, audit, enterPanelTab, focused, installChrome, routeFixturePages } from "./fixture.mjs";
 
 const FIRST = "00000000-0000-4000-8000-000000000001";
 const SECOND = "00000000-0000-4000-8000-000000000002";
@@ -20,30 +20,38 @@ test("saved Views open from the sidebar and stream both sources", async (t) => {
   await panel.setViewportSize({ width: narrowWidth, height: 800 });
   await panel.goto(ORIGIN + "/panel.html");
   const query = panel.getByRole("textbox", { name: "New View search phrase" });
+  const workspaceTrigger = panel.getByRole("button", { name: "Document Workspace", exact: true });
+  const workspaceMenu = panel.getByRole("region", { name: "Document Workspace" });
+  assert.equal(await query.isVisible(), false, "the View form does not occupy either panel view by default");
+  await activate(panel, workspaceTrigger, "Space");
+  await focused(panel, "#document-view-query");
+  await audit(t, panel, "sidebar/Document Workspace");
+  await panel.keyboard.press("Escape");
+  await focused(panel, "#workspace-menu-open");
+  assert.equal(await workspaceMenu.isVisible(), false);
+  await activate(panel, workspaceTrigger);
   await query.fill("Aurora");
   await query.press("Enter");
   await panel.waitForFunction(() => fixture.actions.some((url) => url.includes("document-workspace.html#")));
   const firstURL = await panel.evaluate(() => fixture.actions.find((url) => url.includes("document-workspace.html#")));
   assert.match(firstURL, /document-workspace\.html#[a-f0-9-]{36}$/);
   assert.ok(!firstURL.includes("Aurora"), "the query stays out of the tab URL");
+  await workspaceMenu.waitFor({ state: "hidden" });
+  await focused(panel, "#workspace-menu-open");
+  await enterPanelTab(panel, "tab-recent");
+  assert.equal(await query.isVisible(), false);
+  await activate(panel, workspaceTrigger);
+  await focused(panel, "#document-view-query");
+  const menu = await workspaceMenu.boundingBox();
+  assert.ok(menu && menu.x >= 0 && menu.x + menu.width <= narrowWidth);
   await query.fill("Delta");
-  await panel.getByRole("button", { name: "Create View" }).click();
+  await activate(panel, workspaceMenu.getByRole("button", { name: "Create View" }));
   await panel.waitForFunction(() => fixture.actions.filter((url) => url.includes("document-workspace.html#")).length === 2);
-  const header = panel.locator(".panel-header");
-  const openWorkspace = header.getByRole("button", { name: "Open Document Workspace" });
-  const headerButtons = [
-    header.getByRole("button", { name: "Open Artifact Explorer" }),
-    header.getByRole("button", { name: "Open Brauser Stash" }),
-    openWorkspace,
-    header.getByRole("button", { name: "Open Brauser settings" }),
-  ];
-  const [explorer, stash, workspace, settings] = await Promise.all(headerButtons.map((button) => button.boundingBox()));
-  assert.ok(explorer && stash && workspace && settings);
-  assert.equal(explorer.y, workspace.y);
-  assert.equal(stash.y, workspace.y);
-  assert.ok(explorer.x + explorer.width <= stash.x && stash.x + stash.width <= workspace.x);
-  assert.ok(workspace.x + workspace.width <= settings.x && settings.x + settings.width <= narrowWidth);
-  assert.equal(await header.locator(".brand-text").evaluate((brand) => brand.scrollWidth <= brand.clientWidth), true);
+  await workspaceMenu.waitFor({ state: "hidden" });
+  await focused(panel, "#workspace-menu-open");
+  await activate(panel, workspaceTrigger);
+  const openWorkspace = workspaceMenu.getByRole("button", { name: "Open Workspace ↗" });
+  await query.fill("Keep this draft");
   await panel.evaluate(() => {
     const createTab = chrome.tabs.create;
     chrome.tabs.create = async () => {
@@ -52,16 +60,19 @@ test("saved Views open from the sidebar and stream both sources", async (t) => {
     };
   });
   await activate(panel, openWorkspace, "Space");
-  const openStatus = panel.locator("#workspace-open-status");
+  const openStatus = workspaceMenu.getByRole("status");
   await openStatus.filter({ hasText: "Browser refused the Workspace tab" }).waitFor();
+  assert.equal(await query.inputValue(), "Keep this draft");
   await focused(panel, "#open-document-workspace");
   await panel.keyboard.press("Space");
-  await openStatus.waitFor({ state: "hidden" });
+  await workspaceMenu.waitFor({ state: "hidden" });
+  await focused(panel, "#workspace-menu-open");
   await panel.waitForFunction(() => fixture.actions.includes(location.origin + "/document-workspace.html"));
   const savedViews = () => panel.evaluate(async () => Object.fromEntries(
     Object.entries(await chrome.storage.local.get(null)).filter(([key]) => key.startsWith("document-view:")),
   ));
   const saved = await savedViews();
+  await activate(panel, workspaceTrigger);
   await query.fill(" AURORA ");
   await query.press("Enter");
   await panel.waitForFunction(() => fixture.actions.filter((url) => url.includes("document-workspace.html#")).length === 3);

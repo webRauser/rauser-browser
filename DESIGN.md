@@ -1131,9 +1131,10 @@ The first changed pin creates a home-bound `stash-pins.owner` marker and a host-
 ### 5.4a Document Workspace
 
 A View is a saved search phrase.
-The sidebar's **Create View** saves the phrase in local extension storage and opens the dedicated workspace with that View selected.
+The sidebar's **Workspace** button beside the view tabs opens a popover with **Create View** and **Open Workspace**.
+**Create View** saves the phrase in local extension storage and opens the workspace with that View selected.
 Submitting the same trimmed phrase again reuses the saved View, including simple letter-case differences.
-The **Document Workspace** button beside **Artifact Explorer** and **Stash** in the sidebar header opens the workspace and its **Saved View** chooser.
+**Open Workspace** opens the workspace and its **Saved View** chooser.
 The tab URL stores a random View ID and does not carry the phrase.
 
 By default, the native host searches UTF-8 Markdown in the picker-approved knowledge base and owned summaries under the picker-approved Brauser home.
@@ -1298,12 +1299,13 @@ The page card explains whether the current page matches the site's rules, and Ac
 “N pending” takes precedence in amber when capture delivery is stuck.
 Build identifiers live under Activity → Build information.
 
-The fixed-height page card shows the title, a type glyph, and the current page actions.
+The fixed-height page card gives the title the full row beside its type glyph and groups the current page actions directly below.
 A saved summary adds a **Summarized** button that opens the saved summary in Brauser, the one-sentence overview, document type, category, importance, and reading coverage. Hovering over the button shows the save time.
 The overview and classification come from the saved summary event. Older entries without an overview display their saved classification. Long overviews stay within four lines and are available in full on hover and in the saved summary. If a history refresh fails, the card keeps its saved overview for the same page and home and shows the error in the same space. The card still reflects current recognition rules when the host can determine them.
 For recognized pages the card shows recorded focus time and opens when available. Saving a summary adds no activity.
 **Summarize & log** reads **Save Page** for an unrecognized page and becomes the **Summarize again** icon when a summary is saved. **Stash** and **Capture Site** share the same reserved action row.
-The note starts at the same position when switching between supported and unsupported pages. Capture reviews and task feedback appear below the note. Capture status, recurring-page review, removal, and page-pattern preview live under **Site options**. Container context and mode appear in **Recorded navigation**.
+The note starts at the same position when switching between supported and unsupported pages and has a three-line editor that the user can resize.
+Capture reviews and task feedback appear below the note. Capture status, recurring-page review, removal, and page-pattern preview live under **Site options**. Container context and mode appear in **Recorded navigation**.
 Arrived via shows attributed navigation days, and Links to and Linked from describe inspected page contents (§5.5).
 Related-page search remains unbuilt (§5.5).
 
@@ -1322,29 +1324,26 @@ Configuration stays in Settings; **Options** contains task page inclusion, worki
 The composer follows the active browser tab on both views.
 Options controls whether the task includes the page and where it runs.
 
-**Visual design.** The panel uses a compact neumorphic surface system with matching light and dark themes.
+**Visual design.** The sidebar uses Brauser's light and dark palette with a shared 12-pixel inset for the header, navigation, view content and composer.
 Brauser defaults to dark mode. Use the Dark mode toggle beside the sidebar tabs or in Settings.
 The preference is saved in the browser profile and updates open sidebar, Settings, Explorer, Stash and Tasks views.
-The shared theme models upper-left lighting in both modes. Actionable surfaces have a lit rim and cast shadow.
-Fields and reading areas use inset shadows and visible contours. A pressed button settles into a well, and a selected tab rises out of its track.
-Buttons use rounded silhouettes with a small accent wash for primary actions. Destructive actions use an outlined treatment.
-Flat rows share a raised list with grooved dividers. Selection raises the row and lights its edge.
-Status indicators pair shape with color and a label. Inline messages sit in wells, while popovers and the summary reader use the strongest lift.
-This page alternates the raised page card, recessed saved summary, raised note and recessed disclosures.
-When there is no saved summary, the note is recessed and the disclosures are raised.
-Recent includes a shared raised list and a recessed Worklog section. The raised composer contains a recessed task input.
-Tasks pairs a raised list with a recessed detail pane.
-Explorer and Stash use the same forms with their existing colors.
-Visible contours, text labels and focus rings remain independent of depth and color.
-Spacing and horizontal insets share one alignment grid.
+A flat tab rail underlines the selected view, the page card has a single visible border, and the note and related-page disclosures sit directly on the view surface.
+Recent starts with its filters, then the artifact list and the Worklog.
+The composer groups the task field and Run button inside one outline, with Options, Tasks and Activity in a quiet utility row.
+Capture and Activity states pair color with text, and popovers and the summary reader use the strongest lift.
+Visible contours, text labels and focus rings make the controls identifiable in both themes.
 Long titles and metadata cannot expand the sidebar.
 Sidebar layout rules live under `body.panel-page` in `panel.css`, and the accent colors come from the shared Brauser palette.
 The extension CSP uses system fonts and no inline styles; text sits on opaque surfaces and motion respects `prefers-reduced-motion`.
 
 **Activity and secondary controls.** Options, Tasks and Activity share one row immediately below the composer.
 At narrow widths, Tasks shows the running count with the full wording in its accessible name and tooltip.
-Options and Activity open native nonmodal `popover="auto"` surfaces.
-Opening either dismisses the other; Escape, a close button or an outside click dismisses it with browser-managed focus behavior.
+Options, Activity and Workspace open native nonmodal `popover="auto"` surfaces.
+Opening one dismisses the others.
+Escape, a close button or an outside click dismisses the open surface with browser-managed focus behavior.
+Opening Workspace from either view focuses the search phrase field.
+A successful launch dismisses the popover, except when the user has started entering a different phrase.
+Launch failures appear in the popover and leave the phrase available to retry.
 Inserting a saved command closes Options and focuses the composer.
 Activity retains the existing notices and summary/task/site-run disclosures, capture housekeeping and build diagnostics.
 Its fixed footer trigger announces running or attention states while details are closed.

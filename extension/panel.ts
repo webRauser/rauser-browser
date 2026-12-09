@@ -147,7 +147,9 @@ const settingsButton = element<HTMLButtonElement>("open-settings");
 const explorerButton = element<HTMLButtonElement>("open-explorer");
 const openStashButton = element<HTMLButtonElement>("open-stash");
 const openDocumentWorkspaceButton = element<HTMLButtonElement>("open-document-workspace");
+const workspaceMenu = element("workspace-menu");
 const workspaceOpenStatus = element("workspace-open-status");
+const workspaceLaunchStatus = element("workspace-launch-status");
 const managementDirectory = element<HTMLElement>("management-directory");
 const managementSettingsData = element("management-settings-data");
 const managementExplorerData = element("management-explorer-data");
@@ -3195,38 +3197,43 @@ function openStash(): void {
     show(`Could not open Brauser Stash: ${describe(error)}`, true);
   });
 }
-function openWorkspace(): void {
-  workspaceOpenStatus.textContent = "";
-  void openDocumentWorkspace(chrome).catch((error: unknown) => {
-    workspaceOpenStatus.textContent = `Could not open Document Workspace: ${describe(error)}`;
-  });
+function openWorkspace(status = workspaceOpenStatus): void {
+  status.textContent = "";
+  void openDocumentWorkspace(chrome)
+    .then(() => {
+      if (status === workspaceLaunchStatus) workspaceMenu.hidePopover();
+    })
+    .catch((error: unknown) => {
+      status.textContent = `Could not open Document Workspace: ${describe(error)}`;
+    });
 }
 explorerButton.addEventListener("click", openExplorer);
 openStashButton.addEventListener("click", openStash);
-openDocumentWorkspaceButton.addEventListener("click", openWorkspace);
+openDocumentWorkspaceButton.addEventListener("click", () => openWorkspace(workspaceLaunchStatus));
 
 const newDocumentView = element<HTMLFormElement>("new-document-view");
 const documentViewQuery = element<HTMLInputElement>("document-view-query");
 const createDocumentView = element<HTMLButtonElement>("create-document-view");
-const workspaceLaunchStatus = element("workspace-launch-status");
-function workspaceLaunchFailed(error: unknown): void {
-  workspaceLaunchStatus.textContent = error instanceof Error ? error.message : "Could not open Document Workspace.";
-  workspaceLaunchStatus.hidden = false;
-}
 
 newDocumentView.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (createDocumentView.disabled) return;
+  if (createDocumentView.getAttribute("aria-disabled") === "true") return;
   const submitted = documentViewQuery.value;
-  createDocumentView.disabled = true;
-  workspaceLaunchStatus.hidden = true;
+  // Keep keyboard focus in the popover while saving so Escape can return it to the opener.
+  createDocumentView.setAttribute("aria-disabled", "true");
+  workspaceLaunchStatus.textContent = "";
   void saveDocumentView(submitted)
     .then(async (view) => {
       await openDocumentWorkspace(chrome, view.id);
-      if (documentViewQuery.value === submitted) documentViewQuery.value = "";
+      if (documentViewQuery.value === submitted) {
+        documentViewQuery.value = "";
+        workspaceMenu.hidePopover();
+      }
     })
-    .catch(workspaceLaunchFailed)
-    .finally(() => { createDocumentView.disabled = false; });
+    .catch((error: unknown) => {
+      workspaceLaunchStatus.textContent = describe(error);
+    })
+    .finally(() => { createDocumentView.removeAttribute("aria-disabled"); });
 });
 for (const page of managementPages) {
   page.card.addEventListener("click", () => {
