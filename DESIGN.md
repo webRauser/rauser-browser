@@ -1165,7 +1165,7 @@ Search results provide inert text excerpts and validated, explicitly opened web 
 A literal-loopback result can identify a local document with an absolute Markdown `path` beneath the picker-approved knowledge base.
 The host retains the path relative to that folder and returns a connection-scoped result ID to a Workspace that requests document previews.
 Selecting the match opens the current file through the checked Markdown reader without sending its path or contents back to the API.
-The host checks provider and folder revisions, selected folder identity, reserved locations, symlinks, and its normal file and preview limits.
+The host checks revisions from the start of the search, selected folder identity, reserved locations, symlinks, and its normal file and preview limits.
 Matches without a readable document keep their excerpts and any validated source links.
 Saved summaries continue to arrive over their own native connection when the search API is slow or unavailable.
 **Search settings** opens the connection controls from the Workspace. **Use local folder** restores the local knowledge-base scan.

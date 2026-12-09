@@ -40,7 +40,16 @@ fn results(
     request: SearchKnowledgeBaseRequest,
     paths: impl IntoIterator<Item = PathBuf>,
 ) -> KnowledgeSearchResults {
-    let hits = paths
+    let Response::KnowledgeSearchResults(results) =
+        workspace.search_provider_with(config, request, |_, _, _| Ok((hits(paths), false)))
+    else {
+        panic!("expected provider search results");
+    };
+    results
+}
+
+fn hits(paths: impl IntoIterator<Item = PathBuf>) -> Vec<SearchHit> {
+    paths
         .into_iter()
         .map(|path| SearchHit {
             item: KnowledgeSearchHit {
@@ -51,13 +60,7 @@ fn results(
             },
             path: Some(path.into_os_string().into_string().unwrap()),
         })
-        .collect();
-    let Response::KnowledgeSearchResults(results) =
-        workspace.provider_results(config, request, hits, false)
-    else {
-        panic!("expected provider search results");
-    };
-    results
+        .collect()
 }
 
 fn read(workspace: &mut Workspace, config: &mut ConfigStore, scan_id: &str, id: u32) -> Response {
@@ -209,7 +212,7 @@ fn provider_paths_cannot_bypass_the_picker_or_reader_checks() {
 
 #[cfg(windows)]
 #[test]
-fn picker_drive_spelling_matches_conventional_provider_paths() {
+fn picker_windows_spelling_matches_conventional_drive_and_share_paths() {
     let root = Path::new(r"\\?\C:\Library");
     assert_eq!(
         relative_markdown(Path::new(r"C:\Library\section\field study.md"), root),
@@ -218,4 +221,47 @@ fn picker_drive_spelling_matches_conventional_provider_paths() {
     assert!(relative_markdown(Path::new(r"D:\Library\field study.md"), root).is_none());
     assert!(relative_markdown(Path::new(r"C:\Library\file.txt:preview.md"), root).is_none());
     assert!(relative_markdown(Path::new(r"C:\Library\section..\file.md"), root).is_none());
+    let share = Path::new(r"\\?\UNC\server\shared\Library");
+    assert_eq!(
+        relative_markdown(Path::new(r"\\server\shared\Library\report.md"), share),
+        Some(PathBuf::from("report.md"))
+    );
+    assert!(relative_markdown(Path::new(r"\\server\other\Library\report.md"), share).is_none());
+    assert!(relative_markdown(Path::new(r"\\other\shared\Library\report.md"), share).is_none());
+}
+
+#[test]
+fn a_folder_change_during_provider_search_disables_preview_ids() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let kb = base.join("library");
+    fs::create_dir(&kb).unwrap();
+    let source = kb.join("study.md");
+    fs::write(&source, "Inside both the previous and new knowledge base.").unwrap();
+    let config_path = base.join("config.toml");
+    let mut config = selected_at(config_path.clone(), &base, None);
+    set_provider(&config, REVISION);
+
+    let mut workspace = Workspace::default();
+    let response = workspace.search_provider_with(&mut config, request(Some(true)), |_, _, _| {
+        let mut settings = ConfigStore::load_from(config_path);
+        let mut snapshot = settings.snapshot().clone();
+        snapshot.storage.as_mut().unwrap().knowledge_base_dir = kb.to_str().map(str::to_owned);
+        let revision = settings.revision().to_owned();
+        let identity = crate::vault::selected_root_identity(&kb).unwrap();
+        settings
+            .update_with_grants(snapshot, &revision, None, Some(&identity), None)
+            .unwrap()
+            .unwrap();
+        Ok((hits([source.clone()]), false))
+    });
+    let Response::KnowledgeSearchResults(results_before_change) = response else {
+        panic!("the search should still return its excerpt");
+    };
+    assert_eq!(results_before_change.items[0].snippet, "An excerpt.");
+    assert_eq!(results_before_change.items[0].id, None);
+    assert_eq!(results_before_change.scan_id, None);
+    let results_after_change = results(&mut workspace, &mut config, request(Some(true)), [source]);
+    assert!(results_after_change.scan_id.is_some());
+    assert_eq!(results_after_change.items[0].id, Some(0));
 }

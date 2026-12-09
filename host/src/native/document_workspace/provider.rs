@@ -23,28 +23,29 @@ impl Workspace {
         config: &mut ConfigStore,
         request: SearchKnowledgeBaseRequest,
     ) -> Response {
-        self.provider_scan = None;
-        match Settings::search(config, &request.expected_revision, &request.query) {
-            Ok((hits, limited)) => self.provider_results(config, request, hits, limited),
-            Err(Failure(code, message)) => error(&request.request_id, code, message),
-        }
+        self.search_provider_with(config, request, Settings::search)
     }
 
-    pub(super) fn provider_results(
+    fn search_provider_with(
         &mut self,
         config: &mut ConfigStore,
         request: SearchKnowledgeBaseRequest,
-        mut hits: Vec<SearchHit>,
-        limited: bool,
+        search: impl FnOnce(&ConfigStore, &str, &str) -> Result<(Vec<SearchHit>, bool), Failure>,
     ) -> Response {
-        self.provider_scan = if request.include_document_ids == Some(true)
+        self.provider_scan = None;
+        let revision = (request.include_document_ids == Some(true) && refresh_config(config))
+            .then(|| config.revision().to_owned());
+        let (mut hits, limited) = match search(config, &request.expected_revision, &request.query) {
+            Ok(results) => results,
+            Err(Failure(code, message)) => return error(&request.request_id, code, message),
+        };
+        if let Some(revision) = revision
             && hits.iter().any(|hit| hit.path.is_some())
             && refresh_config(config)
+            && config.revision() == revision
         {
-            Scan::bind(config, request.expected_revision, &mut hits)
-        } else {
-            None
-        };
+            self.provider_scan = Scan::bind(config, request.expected_revision, &mut hits);
+        }
         Response::KnowledgeSearchResults(KnowledgeSearchResults {
             protocol_version: PROTOCOL_VERSION,
             request_id: request.request_id,
@@ -147,11 +148,11 @@ fn relative_markdown(path: &Path, root: &Path) -> Option<PathBuf> {
     let relative = path.strip_prefix(root).ok();
     #[cfg(windows)]
     let relative = relative.or_else(|| {
-        // A picked drive root has a verbatim prefix; a provider may report
-        // the conventional drive spelling for that same local path.
-        let (drive, path) = drive_path(path)?;
-        let (root_drive, root) = drive_path(root)?;
-        if drive != root_drive {
+        // The picker saves a verbatim path. A provider can use the
+        // conventional spelling for the same drive or share.
+        let (prefix, path) = windows_root(path)?;
+        let (root_prefix, root) = windows_root(root)?;
+        if prefix != root_prefix {
             return None;
         }
         path.strip_prefix(root).ok()
@@ -187,17 +188,19 @@ fn ordinary_component(part: Component<'_>) -> bool {
 }
 
 #[cfg(windows)]
-fn drive_path(path: &Path) -> Option<(u8, &Path)> {
-    use std::path::Prefix::{Disk, VerbatimDisk};
+fn windows_root(path: &Path) -> Option<(std::path::Prefix<'_>, &Path)> {
+    use std::path::Prefix::{Disk, UNC, VerbatimDisk, VerbatimUNC};
 
     let mut parts = path.components();
     let Component::Prefix(prefix) = parts.next()? else {
         return None;
     };
-    let (Disk(drive) | VerbatimDisk(drive)) = prefix.kind() else {
-        return None;
+    let ordinary = match prefix.kind() {
+        Disk(drive) | VerbatimDisk(drive) => Disk(drive),
+        UNC(server, share) | VerbatimUNC(server, share) => UNC(server, share),
+        _ => return None,
     };
-    Some((drive, parts.as_path()))
+    Some((ordinary, parts.as_path()))
 }
 
 #[cfg(test)]
