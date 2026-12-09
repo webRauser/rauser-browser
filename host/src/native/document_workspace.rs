@@ -146,7 +146,7 @@ impl Workspace {
         if found.digest != digest(&read.bytes)
             || found
                 .instance
-                .zip(read.instance)
+                .zip(read.evidence.instance)
                 .is_some_and(|(a, b)| a != b)
         {
             return stale(id);
@@ -539,7 +539,7 @@ impl Scan {
                 kind,
                 path,
                 digest: digest(&read.bytes),
-                instance: read.instance,
+                instance: read.evidence.instance,
             });
             self.limited = self.locations.len() == RESULT_LIMIT;
         }
@@ -668,11 +668,15 @@ fn checked_file<T>(
 struct CheckedRead {
     bytes: Vec<u8>,
     reserved: u64,
+    evidence: ReadEvidence,
+}
+
+struct ReadEvidence {
     metadata: cap_std::fs::Metadata,
     instance: Option<[u8; 32]>,
 }
 
-impl CheckedRead {
+impl ReadEvidence {
     fn still_named(&self, root: &Dir, path: &Path) -> bool {
         self.instance.is_some()
             && checked_file(root, path, |file| {
@@ -689,8 +693,10 @@ fn read_checked(root: &Dir, path: &Path) -> anyhow::Result<CheckedRead> {
         let (bytes, opened, metadata) = file.read_opened()?;
         Ok(CheckedRead {
             reserved: file.reservation(),
-            metadata,
-            instance: shortlist::instance(&opened.into_std()),
+            evidence: ReadEvidence {
+                metadata,
+                instance: shortlist::instance(&opened.into_std()),
+            },
             bytes,
         })
     })

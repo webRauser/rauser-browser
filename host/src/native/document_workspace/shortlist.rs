@@ -20,8 +20,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    CheckedRead, Kind, Location, MAX_DEPTH, Workspace, digest, document, knowledge_exclusions,
-    knowledge_path_excluded, open_child, preview_body, read_checked, refresh_config,
+    CheckedRead, Kind, Location, MAX_DEPTH, ReadEvidence, Workspace, digest, document,
+    knowledge_exclusions, knowledge_path_excluded, open_child, preview_body, read_checked,
+    refresh_config,
 };
 #[cfg(target_os = "macos")]
 use super::{checked_file, same_occupant};
@@ -289,14 +290,15 @@ impl Scope {
         })
     }
 
-    fn checked_instance(&self, read: &CheckedRead, path: &Path) -> Option<Hash> {
-        let expected = read.instance?;
+    fn checked_instance(&self, evidence: &ReadEvidence, path: &Path) -> Option<Hash> {
+        let expected = evidence.instance?;
         #[cfg(target_os = "macos")]
         if self.uuid_backed {
             let persistent = checked_file(&self.root, path, |file| {
                 let (opened, metadata) = file.open_checked()?;
                 let handle = opened.into_std();
-                if !same_occupant(&read.metadata, &metadata)? || instance(&handle) != Some(expected)
+                if !same_occupant(&evidence.metadata, &metadata)?
+                    || instance(&handle) != Some(expected)
                 {
                     return Ok(None);
                 }
@@ -305,10 +307,10 @@ impl Scope {
             .ok()??;
             // The volume observation can take time. Check the name again
             // through the same no-follow reader before accepting the stamp.
-            return read.still_named(&self.root, path).then_some(persistent);
+            return evidence.still_named(&self.root, path).then_some(persistent);
         }
         let _ = self.uuid_backed;
-        read.still_named(&self.root, path).then_some(expected)
+        evidence.still_named(&self.root, path).then_some(expected)
     }
 
     fn allows(&self, path: &Path) -> bool {
@@ -390,6 +392,10 @@ impl Authority {
         }
     }
 
+    fn current_root(&self, kind: Kind) -> Option<Dir> {
+        self.scope(kind)?.current_root(kind)
+    }
+
     fn recheck_folders(&self, config: &ConfigStore) -> Result<()> {
         let roots_match = |kind, enabled: bool| {
             if !enabled {
@@ -434,7 +440,7 @@ impl Authority {
         &self,
         reference: &Reference,
         render: impl FnOnce(super::Document<'_>) -> T,
-    ) -> std::result::Result<(T, CheckedRead), State> {
+    ) -> std::result::Result<(T, ReadEvidence), State> {
         let scope = self
             .scope(reference.kind)
             .filter(|scope| scope.binding == reference.scope)
@@ -445,13 +451,13 @@ impl Authority {
         }
         let read = read_checked(&scope.root, &path).map_err(|_| State::Unavailable)?;
         let instance = scope
-            .checked_instance(&read, &path)
+            .checked_instance(&read.evidence, &path)
             .ok_or(State::Unavailable)?;
         let doc = document(reference.kind, &path, &read.bytes).ok_or(State::Unavailable)?;
         if instance != reference.instance || digest(&read.bytes) != reference.digest {
             return Err(State::Changed);
         }
-        Ok((render(doc), read))
+        Ok((render(doc), read.evidence))
     }
 }
 
@@ -538,7 +544,7 @@ impl Proof {
         if !scope.allows(&found.path) {
             return None;
         }
-        let instance = scope.checked_instance(read, &found.path)?;
+        let instance = scope.checked_instance(&read.evidence, &found.path)?;
         authority.recheck_folders(config).ok()?;
         let lock = config.lock_for_read().ok()?;
         if !lock.still_names_held_file() {
@@ -824,18 +830,37 @@ fn snapshot(config: &ConfigStore, key: Hash) -> Result<Vec<Row>> {
     Ok(store.contents.rows(key).to_vec())
 }
 
-fn validate_snapshot(
+fn read_fence<T>(
     config: &ConfigStore,
     key: Hash,
     authority: &Authority,
     expected: &[Row],
-) -> Result<()> {
+    before_lock: impl FnOnce(),
+    ready: impl FnOnce() -> T,
+) -> Result<T> {
     authority.recheck_folders(config)?;
+    before_lock();
     let (lock, store) = locked_store(config)?;
     if store.contents.rows(key) != expected {
         return Err(Refusal::Stale);
     }
-    authority.fence(config, &lock)
+    authority.fence(config, &lock)?;
+    Ok(ready())
+}
+
+/// Recheck a ready row using only metadata. Leave stale or previously
+/// unavailable rows redacted and let the next read classify their revision.
+fn recheck_ready<T>(
+    resolved: std::result::Result<(T, ReadEvidence), State>,
+    root: Option<&Dir>,
+    reference: &Reference,
+) -> std::result::Result<T, State> {
+    let (value, evidence) = resolved?;
+    let root = root.ok_or(State::Unavailable)?;
+    evidence
+        .still_named(root, &reference.path())
+        .then_some(value)
+        .ok_or(State::Unavailable)
 }
 
 impl Workspace {
@@ -873,7 +898,7 @@ impl Workspace {
             {
                 return Err(Refusal::Stale);
             }
-            let ((), read) = authority
+            let ((), evidence) = authority
                 .resolve(&proof.reference, |_| ())
                 .map_err(|_| Refusal::Stale)?;
             authority.recheck_folders(config)?;
@@ -889,7 +914,7 @@ impl Workspace {
                     && proof.live()
                     && scope
                         .current_root(kind)
-                        .is_some_and(|root| read.still_named(&root, &path))
+                        .is_some_and(|root| evidence.still_named(&root, &path))
             };
             let (id, changed) = store.contents.keep(key, &proof.reference)?;
             let confirmed = if changed {
@@ -917,6 +942,14 @@ impl Workspace {
         config: &mut ConfigStore,
         request: ListWorkspaceShortlistRequest,
     ) -> Response {
+        Self::list_with(config, request, || {})
+    }
+
+    pub(super) fn list_with(
+        config: &mut ConfigStore,
+        request: ListWorkspaceShortlistRequest,
+        before_lock: impl FnOnce(),
+    ) -> Response {
         let request_id = request.request_id;
         let listed = (|| -> Result<_> {
             let key = profile(&request.profile_key)?;
@@ -926,18 +959,24 @@ impl Workspace {
             }
             refresh_config(config);
             let authority = Authority::capture(config, rows.iter().map(|row| row.reference.kind));
-            let items = rows
+            let resolved: Vec<_> = rows
                 .iter()
-                .map(|row| {
-                    row.entry(
-                        authority
-                            .resolve(&row.reference, |doc| doc.title)
-                            .map(|(title, _)| title),
-                    )
-                })
+                .map(|row| authority.resolve(&row.reference, |doc| doc.title))
                 .collect();
-            validate_snapshot(config, key, &authority, &rows)?;
-            Ok(items)
+            read_fence(config, key, &authority, &rows, before_lock, || {
+                let knowledge = authority.current_root(Kind::Knowledge);
+                let summaries = authority.current_root(Kind::Summary);
+                rows.iter()
+                    .zip(resolved)
+                    .map(|(row, resolved)| {
+                        let root = match row.reference.kind {
+                            Kind::Knowledge => knowledge.as_ref(),
+                            Kind::Summary => summaries.as_ref(),
+                        };
+                        row.entry(recheck_ready(resolved, root, &row.reference))
+                    })
+                    .collect()
+            })
         })();
         match listed {
             Ok(items) => Response::WorkspaceShortlist(WorkspaceShortlist {
@@ -953,6 +992,14 @@ impl Workspace {
         config: &mut ConfigStore,
         request: OpenWorkspaceShortlistItemRequest,
     ) -> Response {
+        Self::open_with(config, request, || {})
+    }
+
+    pub(super) fn open_with(
+        config: &mut ConfigStore,
+        request: OpenWorkspaceShortlistItemRequest,
+        before_lock: impl FnOnce(),
+    ) -> Response {
         let request_id = request.request_id;
         let opened = (|| -> Result<_> {
             let key = entry_request(&request.profile_key, &request.id)?;
@@ -966,12 +1013,14 @@ impl Workspace {
                 let (body, truncated) = preview_body(doc.body);
                 (doc.title, body.to_owned(), doc.source_url, truncated)
             });
-            validate_snapshot(config, key, &authority, &rows)?;
-            Ok(match result {
-                Ok(((title, body, url, truncated), _)) => {
-                    (row.entry(Ok(title)), Some(body), url, truncated)
+            read_fence(config, key, &authority, &rows, before_lock, || {
+                let root = authority.current_root(row.reference.kind);
+                match recheck_ready(result, root.as_ref(), &row.reference) {
+                    Ok((title, body, url, truncated)) => {
+                        (row.entry(Ok(title)), Some(body), url, truncated)
+                    }
+                    Err(state) => (row.entry(Err(state)), None, None, false),
                 }
-                Err(state) => (row.entry(Err(state)), None, None, false),
             })
         })();
         match opened {
@@ -1057,7 +1106,7 @@ mod tests {
                 kind: Kind::Knowledge,
                 path,
                 digest: digest(&read.bytes),
-                instance: read.instance,
+                instance: read.evidence.instance,
             };
             let proof = Proof::for_preview(config, profile, &found, &read).unwrap();
             let request = KeepWorkspaceDocumentRequest {
@@ -1075,7 +1124,11 @@ mod tests {
             )
         };
 
-        for name in ["edited.md", "replaced.md", "duplicate.md", "root.md"] {
+        for name in ["edited.md", "replaced.md", "duplicate.md"]
+            .into_iter()
+            // Windows protects the held directory from renames.
+            .chain(cfg!(unix).then_some("root.md"))
+        {
             let path = library.join(name);
             fs::write(&path, "# Initial").unwrap();
             if name == "duplicate.md" {
@@ -1098,6 +1151,7 @@ mod tests {
                         fs::rename(&path, library.join("original.md")).unwrap();
                         fs::write(&path, "# Initial").unwrap();
                     }
+                    #[cfg(unix)]
                     "root.md" => {
                         fs::rename(&library, fixture.path().join("old-library")).unwrap();
                         fs::create_dir(&library).unwrap();

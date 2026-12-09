@@ -730,6 +730,107 @@ fn shortlist_replacement_with_identical_bytes_refuses_old_proof_and_kept_revisio
 }
 
 #[test]
+fn shortlist_read_fence_withholds_edits_and_replacements_but_keeps_other_rows_ready() {
+    use brauser_protocol::{
+        ListWorkspaceShortlistRequest, OpenWorkspaceShortlistItemRequest,
+        WorkspaceShortlistState::{Ready, Unavailable},
+    };
+
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path().join("home");
+    let kb = fixture.path().join("kb");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&kb).unwrap();
+    let mut config = selected_at(fixture.path().join("config.toml"), &home, Some(&kb));
+    let file = kb.join("decision.md");
+    let original = "# Fixture decision";
+    fs::write(&file, original).unwrap();
+    write_summary(&home, "Fixture evidence.");
+    let mut workspace = Workspace::default();
+
+    let note = preview(
+        &mut workspace,
+        &mut config,
+        "decision",
+        Kind::Knowledge,
+        PROFILE_A,
+    );
+    let note_id = kept(keep(
+        &mut workspace,
+        &mut config,
+        PROFILE_A,
+        &note.keep_token.unwrap(),
+    ));
+    let summary = preview(
+        &mut workspace,
+        &mut config,
+        "evidence",
+        Kind::Summary,
+        PROFILE_A,
+    );
+    let summary_id = kept(keep(
+        &mut workspace,
+        &mut config,
+        PROFILE_A,
+        &summary.keep_token.unwrap(),
+    ));
+
+    let ready = list(&mut config, PROFILE_A);
+    assert_eq!(ready.len(), 2);
+    assert!(ready.iter().all(|entry| entry.state == Ready));
+    assert_eq!(
+        reopen(&mut config, PROFILE_A, &note_id).body.as_deref(),
+        Some(original)
+    );
+
+    let response = Workspace::list_with(
+        &mut config,
+        ListWorkspaceShortlistRequest {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "read-fence-fixture".into(),
+            profile_key: PROFILE_A.into(),
+        },
+        || fs::write(&file, "# Updated fixture decision").unwrap(),
+    );
+    let Response::WorkspaceShortlist(fenced) = response else {
+        panic!("{response:?}");
+    };
+    let changed = fenced.items.iter().find(|row| row.id == note_id).unwrap();
+    assert_eq!(changed.state, Unavailable);
+    assert!(changed.title.is_none() && changed.kind.is_none());
+    let ready = fenced
+        .items
+        .iter()
+        .find(|row| row.id == summary_id)
+        .unwrap();
+    assert_eq!(ready.state, Ready);
+    assert_eq!(ready.title.as_deref(), Some("Saved study"));
+
+    fs::write(&file, original).unwrap();
+    assert_eq!(
+        reopen(&mut config, PROFILE_A, &note_id).body.as_deref(),
+        Some(original)
+    );
+    let response = Workspace::open_with(
+        &mut config,
+        OpenWorkspaceShortlistItemRequest {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "read-fence-fixture".into(),
+            profile_key: PROFILE_A.into(),
+            id: note_id,
+        },
+        || {
+            fs::rename(&file, kb.join("original.md")).unwrap();
+            fs::write(&file, original).unwrap();
+        },
+    );
+    let Response::WorkspaceShortlistDocument(fenced) = response else {
+        panic!("{response:?}");
+    };
+    assert_redacted(fenced, Unavailable);
+}
+
+#[test]
 fn shortlist_concurrent_keeps_merge_and_deduplicate() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
