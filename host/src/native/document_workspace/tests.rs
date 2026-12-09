@@ -114,17 +114,28 @@ fn searches_both_sources_incrementally_and_reads_checked_markdown() {
 
     let mut workspace = Workspace::default();
     let first = batch(&mut workspace, &mut config, "AuRoRa", None);
-    assert!(!first.items.is_empty() && !first.complete);
+    let mut complete = first.complete;
+    let mut saw_partial_results = !complete && !first.items.is_empty();
     let scan_id = first.scan_id;
     let mut hits = first.items;
     for _ in 0..30 {
-        let page = batch(&mut workspace, &mut config, "Aurora", Some(scan_id.clone()));
-        assert!(!page.knowledge_unavailable && !page.summaries_unavailable);
-        hits.extend(page.items);
-        if page.complete {
+        if complete {
             break;
         }
+        let page = batch(&mut workspace, &mut config, "Aurora", Some(scan_id.clone()));
+        assert!(!page.knowledge_unavailable && !page.summaries_unavailable);
+        complete = page.complete;
+        saw_partial_results |= !complete && !page.items.is_empty();
+        hits.extend(page.items);
     }
+    assert!(
+        complete,
+        "the scan should complete within the fixture's batch limit"
+    );
+    assert!(
+        saw_partial_results,
+        "a nonempty batch should arrive before completion"
+    );
     assert_eq!(hits.len(), 37);
     assert!(hits.iter().any(|hit| hit.title == "Aurora team notes"));
     let summaries: Vec<_> = hits
