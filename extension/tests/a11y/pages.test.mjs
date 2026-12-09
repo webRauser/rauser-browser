@@ -945,7 +945,8 @@ test("the narrow panel keeps page details legible and reachable by keyboard", as
   await activate(page, title, null);
   const expanded = await title.boundingBox();
   assert.ok(clamped && expanded && expanded.height > clamped.height, "keyboard focus reveals the full title");
-  await activate(page, "#page-summary-open");
+  // The action must stay under the pointer as focus moves off the expanded title.
+  await page.getByRole("button", { name: "Read summary" }).click();
   const reader = page.getByRole("dialog");
   await reader.getByRole("heading", { name: "Key points" }).waitFor();
   await page.keyboard.press("Escape");
@@ -955,6 +956,12 @@ test("the narrow panel keeps page details legible and reachable by keyboard", as
   const [note, dock] = await Promise.all([page.locator("#note-body").boundingBox(), page.locator(".composer-dock").boundingBox()]);
   assert.ok(note && dock && note.y + note.height <= dock.y + 1,
     `the editor scrolls into view above the composer: ${JSON.stringify({ note, dock })}`);
+  const handle = { x: note.x + note.width - 5, y: note.y + note.height - 5 };
+  await page.mouse.move(handle.x, handle.y);
+  await page.mouse.down();
+  await page.mouse.move(handle.x, handle.y - 24);
+  await page.mouse.up();
+  assert.ok((await page.locator("#note-body").boundingBox())?.height < note.height, "the user can shrink the editor");
   assertStableShell(shell, await shellPositions(page));
   await assertFitsViewport(page);
 });

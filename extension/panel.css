@@ -447,7 +447,7 @@ body.panel-page {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
   overflow: hidden; overflow-wrap: anywhere;
 }
-.panel-page .page-title:focus-visible { -webkit-line-clamp: unset; line-clamp: unset; }
+.panel-page .page-title.expanded { -webkit-line-clamp: unset; line-clamp: unset; }
 .panel-page .page-description:not(:has(> :not([hidden], :empty))),
 .panel-page .page-metadata:not(:has(> :not(:empty))) {
   display: none;
@@ -708,7 +708,7 @@ body.panel-page {
 .panel-page #note-heading { font-size: 14px; font-weight: 700; }
 .panel-page #note-editor { margin: 0; }
 .panel-page #note-body {
-  display: block; min-height: 112px; padding: 10px; font-size: 14px; line-height: 20px;
+  display: block; height: 112px; padding: 10px; font-size: 14px; line-height: 20px;
   background: var(--editor); scroll-margin-block: 4px;
 }
 .panel-page #page-note { margin-bottom: 14px; }
