@@ -246,8 +246,9 @@ test("Paused capture keeps the resume action and invalid rules require confirmat
   await activate(repair, "#go-to-rule-repair");
   await focused(repair, "#repair-adapters");
   await activate(repair, "#review-reset-adapters");
-  await focused(repair, "#reset-adapters");
-  await activate(repair, "#cancel-reset-adapters");
+  await focused(repair, "#cancel-reset-adapters");
+  assert.equal(await repair.locator("#reset-adapters").isVisible(), true);
+  await repair.keyboard.press("Enter");
   await focused(repair, "#review-reset-adapters");
   assert.equal(await repair.locator("#reset-adapters").isVisible(), false);
   assert.equal(await repair.evaluate(() => fixture.requests.some(({ type }) => type === "update_config")), false);
@@ -260,6 +261,33 @@ test("The pause action can clear an enabled capture state with no rules", async 
   await activate(page, "#pause-capture");
   await page.waitForFunction(() => fixture.config.capture_enabled === false);
   assert.equal(await page.locator("#resume-capture").isVisible(), false);
+});
+
+test("Pause stays available if a pending site removal cannot be saved", async (t) => {
+  const other = { ...settingsAdapter, origin: "https://other.example" };
+  const page = await browserFixture(t, "options", "configured", {
+    config: { adapters: { format: 1, artifacts: [settingsAdapter, other] } },
+    holdHello: true, workerStatus: { pending_removals: [other.origin] },
+  });
+  if (!page) return;
+  await page.waitForFunction(() => typeof fixture.releaseHello === "function");
+  await page.evaluate(() => {
+    const [port] = fixture.ports;
+    const postMessage = port.postMessage;
+    port.postMessage = (request) => {
+      if (request.type !== "update_config" || !request.config.capture_enabled) return postMessage(request);
+      fixture.requests.push(structuredClone(request));
+      setTimeout(() => port.onMessage.fire({
+        type: "error", protocol_version: request.protocol_version, request_id: request.request_id,
+        code: "internal", message: "Could not save configuration.",
+      }), 0);
+    };
+    fixture.releaseHello();
+  });
+  await page.locator("#status").filter({ hasText: "Could not finish removing sites" }).waitFor();
+  await page.getByRole("heading", { name: "Capture on · 2 sites" }).waitFor();
+  await activate(page, "#pause-capture");
+  await page.waitForFunction(() => fixture.config.capture_enabled === false);
 });
 
 for (const colorScheme of ["light", "dark"]) {

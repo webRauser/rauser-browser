@@ -1315,7 +1315,8 @@ async function run() {
     const current = `document.querySelector(${JSON.stringify(selector)}).getAttribute("aria-current") === "page"`;
     if (!await onSettings((page) => page.evaluate(current))) {
       await inSettings((page) => page.click(selector));
-      await waitFor(() => onSettings((page) => page.evaluate(current)));
+      await waitFor(() => onSettings(async (page) =>
+        requireCondition(await page.evaluate(current), `The ${section} settings section is still hidden`)));
     }
   }
 

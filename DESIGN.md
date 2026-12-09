@@ -1665,9 +1665,10 @@ Users can switch sections during an operation and find its result when they retu
 
 Capture shows the current state and its next action.
 The home-folder action uses the same native picker as Folders.
+When the configuration file is unreadable, Settings shows the host's repair instructions and offers to reload.
 Site addresses and their offered starters sit together, with other configured sites' starters in a disclosure.
 Configured rules stay in match order, with rule details and ordering controls available per rule.
-Policy and recorded-adapter repair controls appear with the capture rules, and removing an invalid rule set requires confirmation.
+Policy and recorded-adapter repair controls appear with the capture rules. Removing an invalid rule set opens a confirmation that initially focuses Keep rules.
 
 Folders owns the home and knowledge-base locations and the optional Document Workspace search connection.
 Opening the search link from Document Workspace selects Folders and focuses the search settings section.

@@ -770,20 +770,22 @@ test("Add adapter needs no site and starts from the typed site address", async (
   assert.equal(JSON.parse(env.elements.get("adapter-json").value).origin, "https://c.example:8443");
 });
 
-test("a settings load failure after hello is not reported as a missing host", async () => {
+test("an unreadable host config gives file repair guidance without offering the folder picker", async () => {
+  const issue = "The configuration file cannot be read or is not a regular file. Fix or remove it, then reload this page.";
   install({
-    workerStatus: { pending_removals: ["https://b.com"] },
     host: {
       get_config: (_request, current) => ({
-        type: "config_result", revision: "1", config: current.config, config_issue: "config.json is unreadable",
+        type: "config_result", revision: "unreadable", config: { ...current.config, storage: null }, config_issue: issue,
         agent_status: AGENT_STATUS, adapter_issue: null, adapter_warnings: [],
         adopted_state: { issue: null, revision: "missing", warnings: [], full: false },
       }),
     },
   });
   await openSettings();
-  assert.doesNotMatch(statusText(), /Native host unavailable/);
-  assert.match(statusText(), /config\.json is unreadable/);
+  assert.ok(statusText().includes(issue));
+  assert.equal(env.elements.get("choose-folder").hidden, true);
+  assert.equal(env.elements.get("choose-capture-folder").hidden, true);
+  assert.equal(env.elements.get("settings-connection-actions").hidden, false);
 });
 
 // The worker reports pending removals until clear_pending_removals arrives.

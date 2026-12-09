@@ -318,7 +318,7 @@ function showLoadFailure(message: string): void {
   show("all", message, true);
 }
 
-function renderCaptureState(siteCount: number, needsFolder: boolean, pending: boolean): void {
+function renderCaptureState(siteCount: number, needsFolder: boolean, pending: boolean, unreadable: boolean): void {
   const config = session.config;
   let label: string;
   let detail = "";
@@ -327,7 +327,7 @@ function renderCaptureState(siteCount: number, needsFolder: boolean, pending: bo
     label = settingsLoadFailed || config ? "Capture unavailable" : `Connecting to ${APP_NAME}…`;
   } else if (session.configIssue) {
     label = "Settings need repair";
-    detail = "Choose the home folder again to repair its storage settings.";
+    if (!unreadable) detail = "Choose the home folder again to repair its storage settings.";
     state = "warning";
   } else if (session.adapterIssue) {
     label = "Capture rules need repair";
@@ -355,6 +355,7 @@ function renderCaptureState(siteCount: number, needsFolder: boolean, pending: bo
   }
   if (captureState.textContent !== label) captureState.textContent = label;
   if (captureStateDetail.textContent !== detail) captureStateDetail.textContent = detail;
+  captureStateDetail.hidden = !detail;
   element("capture-state-card").dataset.state = state;
 }
 
@@ -378,14 +379,18 @@ function updateControls(): void {
   // user replaces the invalid document as one revisioned update.
   const repairing = session.configIssue !== null;
   const repairingAdapters = session.adapterIssue !== null;
+  // An unreadable configuration file also prevents the host from opening the picker.
+  const unreadable = session.revision === "unreadable";
   const config = session.config;
   const siteCount = config ? siteOrigins(config.adapters).length : 0;
   const needsFolder = !config?.storage;
   const pendingPause = session.status?.pause_pending === true && config?.capture_enabled === true;
-  chooseFolderButton.disabled = !connected || busy;
+  element("settings-connection-actions").hidden = !settingsLoadFailed && !unreadable;
+  chooseFolderButton.hidden = unreadable;
+  chooseFolderButton.disabled = !connected || busy || unreadable;
   chooseFolderButton.textContent = repairing ? "Repair home folder…" : needsFolder ? "Choose home folder…" : "Change home folder…";
   chooseCaptureFolderButton.disabled = chooseFolderButton.disabled;
-  chooseCaptureFolderButton.hidden = !connected || (!needsFolder && !repairing);
+  chooseCaptureFolderButton.hidden = !connected || unreadable || (!needsFolder && !repairing);
   chooseCaptureFolderButton.textContent = chooseFolderButton.textContent;
   focusSiteAddressButton.hidden = !connected || repairing || repairingAdapters || needsFolder || siteCount !== 0 || pendingPause;
   goToRuleRepairButton.hidden = !connected || repairing || !repairingAdapters;
@@ -403,7 +408,7 @@ function updateControls(): void {
     !siteOrigins(session.config.adapters).length;
   // Resume is offered only while a finished setup is paused.
   resumeButton.hidden = !connected || siteCount === 0 || !capturePaused(config, session.configIssue ?? session.adapterIssue);
-  renderCaptureState(siteCount, needsFolder, pendingPause);
+  renderCaptureState(siteCount, needsFolder, pendingPause, unreadable);
   for (const button of sitesList.querySelectorAll("button")) {
     if (button.dataset.patternControl === "true") continue;
     button.disabled = !connected || busy || repairing || repairingAdapters;
@@ -2129,12 +2134,13 @@ async function removeHarness(): Promise<void> {
 
 detectButton.addEventListener("click", () => void detectHarnesses());
 newAdapterButton.addEventListener("click", () => beginAdapterEdit("new"));
+const keepAdaptersButton = element("cancel-reset-adapters");
 reviewResetAdaptersButton.addEventListener("click", () => {
   reviewedResetRevision = session.revision;
   updateControls();
-  resetAdaptersButton.focus();
+  keepAdaptersButton.focus();
 });
-element("cancel-reset-adapters").addEventListener("click", () => {
+keepAdaptersButton.addEventListener("click", () => {
   reviewedResetRevision = null;
   updateControls();
   reviewResetAdaptersButton.focus();
@@ -2250,16 +2256,20 @@ void (async () => {
     void refreshKnowledgeSearch();
     try {
       await reloadConfig();
-      if (hello.config_issue) show("all", hello.config_issue, true);
-      if (session.config && session.revision && !session.configIssue &&
-          await session.applyPendingRemovals(session.config, session.revision)) {
-        renderConfig();
-        showCapture("Finished removing sites that an earlier version turned off.");
-      }
     } catch (error) {
       // The host answered, so this is a settings problem, not a missing host.
       if (session.configIssue) showConfigState();
       else showLoadFailure(`Could not load settings: ${describe(error).replace(/\.$/, "")}. Reload this page to try again.`);
+    }
+    if (!settingsLoadFailed && session.config && session.revision && !session.configIssue) {
+      try {
+        if (await session.applyPendingRemovals(session.config, session.revision)) {
+          renderConfig();
+          showCapture("Finished removing sites that an earlier version turned off.");
+        }
+      } catch (error) {
+        showCapture(`Could not finish removing sites: ${describe(error)}`, true);
+      }
     }
   } finally {
     await session.refreshStatus().catch(() => undefined);
