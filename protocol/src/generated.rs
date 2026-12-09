@@ -1989,6 +1989,8 @@ pub struct ReadWorkspaceDocumentRequest {
     pub request_id: String,
     pub scan_id: String,
     pub id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortlist_profile_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2000,6 +2002,99 @@ pub struct WorkspaceDocument {
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub source_url: Option<String>,
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeepWorkspaceDocumentRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub profile_key: String,
+    pub keep_token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListWorkspaceShortlistRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub profile_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenWorkspaceShortlistItemRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub profile_key: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveWorkspaceShortlistItemRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub profile_key: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceDocumentKept {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceShortlist {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub items: Vec<WorkspaceShortlistEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceShortlistDocument {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub entry: WorkspaceShortlistEntry,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub body: Option<String>,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub source_url: Option<String>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceShortlistRemoved {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceShortlistEntry {
+    pub id: String,
+    pub state: WorkspaceShortlistState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DocumentWorkspaceKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceShortlistState {
+    Ready,
+    Changed,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2521,6 +2616,10 @@ pub struct TaskFoldersListed {
 pub enum Request {
     SearchDocumentWorkspace(SearchDocumentWorkspaceRequest),
     ReadWorkspaceDocument(ReadWorkspaceDocumentRequest),
+    KeepWorkspaceDocument(KeepWorkspaceDocumentRequest),
+    ListWorkspaceShortlist(ListWorkspaceShortlistRequest),
+    OpenWorkspaceShortlistItem(OpenWorkspaceShortlistItemRequest),
+    RemoveWorkspaceShortlistItem(RemoveWorkspaceShortlistItemRequest),
     GetKnowledgeSearch(GetKnowledgeSearchRequest),
     SetKnowledgeSearch(SetKnowledgeSearchRequest),
     SearchKnowledgeBase(SearchKnowledgeBaseRequest),
@@ -2593,6 +2692,10 @@ impl Request {
         match self {
             Self::SearchDocumentWorkspace(value) => value.protocol_version,
             Self::ReadWorkspaceDocument(value) => value.protocol_version,
+            Self::KeepWorkspaceDocument(value) => value.protocol_version,
+            Self::ListWorkspaceShortlist(value) => value.protocol_version,
+            Self::OpenWorkspaceShortlistItem(value) => value.protocol_version,
+            Self::RemoveWorkspaceShortlistItem(value) => value.protocol_version,
             Self::GetKnowledgeSearch(value) => value.protocol_version,
             Self::SetKnowledgeSearch(value) => value.protocol_version,
             Self::SearchKnowledgeBase(value) => value.protocol_version,
@@ -2665,6 +2768,10 @@ impl Request {
         match self {
             Self::SearchDocumentWorkspace(value) => &value.request_id,
             Self::ReadWorkspaceDocument(value) => &value.request_id,
+            Self::KeepWorkspaceDocument(value) => &value.request_id,
+            Self::ListWorkspaceShortlist(value) => &value.request_id,
+            Self::OpenWorkspaceShortlistItem(value) => &value.request_id,
+            Self::RemoveWorkspaceShortlistItem(value) => &value.request_id,
             Self::GetKnowledgeSearch(value) => &value.request_id,
             Self::SetKnowledgeSearch(value) => &value.request_id,
             Self::SearchKnowledgeBase(value) => &value.request_id,
@@ -2742,6 +2849,10 @@ pub enum Response {
     KnowledgeSearchStatus(KnowledgeSearchStatus),
     KnowledgeSearchResults(KnowledgeSearchResults),
     WorkspaceDocument(WorkspaceDocument),
+    WorkspaceDocumentKept(WorkspaceDocumentKept),
+    WorkspaceShortlist(WorkspaceShortlist),
+    WorkspaceShortlistDocument(WorkspaceShortlistDocument),
+    WorkspaceShortlistRemoved(WorkspaceShortlistRemoved),
     OutboundLinksStaged(OutboundLinksStaged),
     OutboundLinksDrained(OutboundLinksDrained),
     OutboundLinksRecorded(OutboundLinksRecorded),
@@ -2802,6 +2913,10 @@ impl Response {
             Self::KnowledgeSearchStatus(value) => value.protocol_version,
             Self::KnowledgeSearchResults(value) => value.protocol_version,
             Self::WorkspaceDocument(value) => value.protocol_version,
+            Self::WorkspaceDocumentKept(value) => value.protocol_version,
+            Self::WorkspaceShortlist(value) => value.protocol_version,
+            Self::WorkspaceShortlistDocument(value) => value.protocol_version,
+            Self::WorkspaceShortlistRemoved(value) => value.protocol_version,
             Self::OutboundLinksStaged(value) => value.protocol_version,
             Self::OutboundLinksDrained(value) => value.protocol_version,
             Self::OutboundLinksRecorded(value) => value.protocol_version,
@@ -2862,6 +2977,10 @@ impl Response {
             Self::KnowledgeSearchStatus(value) => &value.request_id,
             Self::KnowledgeSearchResults(value) => &value.request_id,
             Self::WorkspaceDocument(value) => &value.request_id,
+            Self::WorkspaceDocumentKept(value) => &value.request_id,
+            Self::WorkspaceShortlist(value) => &value.request_id,
+            Self::WorkspaceShortlistDocument(value) => &value.request_id,
+            Self::WorkspaceShortlistRemoved(value) => &value.request_id,
             Self::OutboundLinksStaged(value) => &value.request_id,
             Self::OutboundLinksDrained(value) => &value.request_id,
             Self::OutboundLinksRecorded(value) => &value.request_id,

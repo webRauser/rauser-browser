@@ -75,6 +75,12 @@ pub(crate) fn rename_or_copy_in_dir(
     }
 }
 
+/// Replace a sibling with a single filesystem operation. State transactions
+/// must retain the original on rename failure, including a cross-device error.
+pub(crate) fn rename_in_dir(dir: &Dir, temporary: &Path, to: &Path) -> io::Result<()> {
+    dir.rename(temporary, dir, to)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

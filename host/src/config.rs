@@ -678,7 +678,16 @@ impl ConfigStore {
 
     /// Recheck the published config bytes without checking any selected folders.
     pub(crate) fn disk_revision_matches(&self, expected: &str) -> Result<bool> {
-        let _lock = self.lock_for_read()?;
+        let lock = self.lock_for_read()?;
+        self.disk_revision_matches_locked(&lock, expected)
+    }
+
+    pub(crate) fn disk_revision_matches_locked(
+        &self,
+        lock: &ConfigLock,
+        expected: &str,
+    ) -> Result<bool> {
+        self.require_lock(lock)?;
         let config = read_config_file(&self.path)?;
         Ok(config
             .as_ref()
