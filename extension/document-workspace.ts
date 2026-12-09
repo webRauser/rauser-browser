@@ -44,6 +44,7 @@ const keepStatus = element("keep-status");
 const backToShortlist = element<HTMLButtonElement>("back-to-shortlist");
 
 const SHORTLIST_HASH = "#shortlist";
+const SHORTLIST_CHANGE_CHANNEL = "brauser-document-workspace-shortlist-changed";
 const PROFILE_KEY = "document-workspace-shortlist-profile-key";
 const PROFILE_LOCK = "brauser-document-workspace-shortlist-profile";
 const SHORTLIST_EMPTY = "Keep documents from a preview to find them here.";
@@ -57,6 +58,7 @@ let viewHost: HostClient | null = null;
 let providerHost: HostClient | null = null;
 let shortlistHost: HostClient | null = null;
 let settingsChanges: BroadcastChannel | null = null;
+let shortlistChanges: BroadcastChannel | null = null;
 
 let views: DocumentView[] = [];
 let activeView: DocumentView | undefined;
@@ -242,6 +244,7 @@ async function keepDocument(): Promise<void> {
       type: "keep_workspace_document", protocol_version: PROTOCOL_VERSION, request_id: newRequestId(),
       profile_key: proof.profileKey, keep_token: proof.token,
     }, "workspace_document_kept");
+    shortlistChanges?.postMessage(null);
     if (canDisplayShortlist()) void refreshShortlist();
     if (viewReaderCurrent(generation) && proof === keepProof) keepStatus.textContent = "Kept in Shortlist.";
   } catch (error) {
@@ -421,12 +424,13 @@ async function removeShortlistItem(id: string, row: HTMLLIElement, button: HTMLB
       type: "remove_workspace_shortlist_item", protocol_version: PROTOCOL_VERSION, request_id: newRequestId(),
       profile_key: key, id,
     }, "workspace_shortlist_removed");
-    if (!shortlistCurrent(generation)) {
-      if (canDisplayShortlist()) void refreshShortlist();
+    if (result.id !== id) {
+      if (shortlistCurrent(generation)) failShortlist("The native host did not confirm the requested removal. Try again.");
       return;
     }
-    if (result.id !== id) {
-      failShortlist("The native host did not confirm the requested removal. Try again.");
+    shortlistChanges?.postMessage(null);
+    if (!shortlistCurrent(generation)) {
+      if (canDisplayShortlist()) void refreshShortlist();
       return;
     }
     // Only move focus when it is still on the removed row or its reader.
@@ -676,9 +680,15 @@ function sourceSettingsChanged(): void {
   invalidateAuthority();
 }
 
-function watchProviderSettings(): void {
+function watchWorkspaceChanges(): void {
   settingsChanges = new BroadcastChannel(KNOWLEDGE_SEARCH_CHANGE_CHANNEL);
   settingsChanges.addEventListener("message", sourceSettingsChanged);
+  // Separate from provider settings: this hint only revalidates a focused list.
+  // BroadcastChannel skips the sender, leaving its acknowledgment and focus intact.
+  shortlistChanges = new BroadcastChannel(SHORTLIST_CHANGE_CHANNEL);
+  shortlistChanges.addEventListener("message", (event) => {
+    if (event.data === null) void refreshShortlist();
+  });
 }
 
 savedView.addEventListener("change", () => { location.hash = savedView.value; });
@@ -728,11 +738,13 @@ window.addEventListener("pagehide", () => {
   oldPreviewHost = false;
   settingsChanges?.close();
   settingsChanges = null;
+  shortlistChanges?.close();
+  shortlistChanges = null;
 });
 window.addEventListener("pageshow", (event) => {
   if (!event.persisted) return;
   closed = false;
-  watchProviderSettings();
+  watchWorkspaceChanges();
   if (showingShortlist && location.hash === SHORTLIST_HASH) syncShortlistFocus();
   else applyRoute();
 });
@@ -750,5 +762,5 @@ chrome.storage.onChanged.addListener((changes, area) => {
   viewsDirty = true;
   if (location.hash !== SHORTLIST_HASH) void loadViews();
 });
-watchProviderSettings();
+watchWorkspaceChanges();
 applyRoute();

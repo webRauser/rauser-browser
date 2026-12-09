@@ -687,6 +687,62 @@ test("Shortlist parks an active View and discards late readers across panes", { 
     .map(({ request }) => request.scan_id), [null, SECOND]);
 });
 
+test("Shortlist refreshes the focused tab when another tab finishes Keep or Remove", { timeout: 35_000 }, async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  const keepReply = holdReply();
+  const removeReply = holdReply();
+  t.after(() => {
+    keepReply.release();
+    removeReply.release();
+    return browser.close();
+  });
+  const context = await shortlistContext(t, browser);
+  const shared = shortlistHost({ seed: [SUMMARY] });
+  const host = {
+    async request(request, port, proofs) {
+      // The shared host applies each write only after the other tab has
+      // rendered its first snapshot of the preceding state.
+      if (request.type === "keep_workspace_document") await keepReply.hold(request);
+      if (request.type === "remove_workspace_shortlist_item") await removeReply.hold(request);
+      return shared.request(request, port, proofs);
+    },
+  };
+  const writer = await shortlistPage(t, context, host, FIRST, { seed: true });
+  await viewRow(writer.page, NOTE).click();
+  await writer.page.getByRole("button", { name: "Keep", exact: true }).click();
+  const keep = await keepReply.observed;
+
+  const observer = await shortlistPage(t, context, host, "shortlist", { blockViewReads: true });
+  await observer.page.bringToFront();
+  await shortlistOpen(observer.page, SUMMARY).waitFor();
+  assert.equal(await observer.page.evaluate(() => document.hasFocus()), true);
+  assert.equal(await shortlistOpen(observer.page, NOTE).count(), 0);
+  assert.equal(observer.calls.length, 1);
+  assert.equal(observer.calls[0].request.profile_key, keep.profile_key);
+  keepReply.release();
+  await waitForReply(writer.page, "keep_workspace_document");
+  await shortlistOpen(observer.page, NOTE).waitFor();
+  assert.deepEqual(observer.calls.map(({ request }) => request.type),
+    ["list_workspace_shortlist", "list_workspace_shortlist"]);
+
+  await observer.page.getByRole("button", { name: "Remove " + NOTE.title, exact: true }).click();
+  const removal = await removeReply.observed;
+  assert.equal(removal.id, NOTE.id);
+  await writer.page.bringToFront();
+  await shortlistOpener(writer.page).click();
+  await shortlistOpen(writer.page, NOTE).waitFor();
+  removeReply.release();
+  await waitForReply(observer.page, "remove_workspace_shortlist_item");
+  await shortlistOpen(writer.page, NOTE).waitFor({ state: "hidden" });
+  await shortlistOpen(writer.page, SUMMARY).waitFor();
+  assert.equal(await shortlistOpen(writer.page, NOTE).count(), 0);
+  assert.equal(writer.calls.filter(({ request }) => request.type === "list_workspace_shortlist").length, 2);
+  assert.deepEqual(viewRequestTypes(writer.calls), ["get_knowledge_search", "search_document_workspace"]);
+  assert.deepEqual(viewRequestTypes(observer.calls), []);
+  assert.equal(await observer.page.evaluate(() => fixture.viewReads), 0);
+});
+
 test("Shortlist falls back to a normal preview when the host rejects the optional proof request", async (t) => {
   const browser = await a11yBrowser(t);
   if (!browser) return;
