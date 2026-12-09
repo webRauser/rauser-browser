@@ -3105,7 +3105,7 @@ async function run() {
           chips: await page.text("#page-summary-chips"),
           open: await page.enabled("#page-summary-open"),
         })), (state) => state.hidden === false && state.open, { timeout: 20_000, signal: abort.signal });
-        requireCondition(shown.marker?.trim() === "Summarized" &&
+        requireCondition(shown.marker?.trim() === "Read summary" &&
           shown.text === FIXTURE_SUMMARY_ANSWER.overview &&
           (shown.chips ?? "").startsWith(FIXTURE_SUMMARY_ANSWER.document_type),
           `The panel's summary card: ${JSON.stringify(shown)}`);

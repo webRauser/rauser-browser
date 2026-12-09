@@ -15,3 +15,5 @@ screenshots at common sidebar widths so redundant prompts are visible in review.
 - +1 2026-11-24: Include the saved-summary state with a 30-word overview and long classification labels. The current browser checks measure card height and note position across tabs. A screenshot gallery would also show which details get clipped.
 
 - +1 2026-12-08: Capture the built sidebar with Workspace closed and open on This page and Recent. The old inline form stayed above both views and displaced the page or results without tripping size checks. Add these states to the existing screenshot gallery proposal.
+
+- +1 2026-12-09: Pair the current and candidate builds at the reported panel dimensions with identical synthetic content. The 320-pixel fit checks passed while the full-height view still made the summary hard to scan and the note surface hard to distinguish.
