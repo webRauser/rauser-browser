@@ -77,7 +77,8 @@ jobs:
       # run, so this run skips every build and its gate, but only when the
       # newer tip contains this push, carries no skip marker and has a CI
       # push run of its own (scripts/ci-superseded.mjs; any doubt builds).
-      # The wait lets the rest of a batch land. The privacy scan and
+      # A 15-second grace period lets the rest of a batch land before this
+      # push's platform jobs start. The privacy scan and
       # cargo-deny still run for this push.
       - name: Skip a main push a newer push replaced
         id: supersede
@@ -85,7 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sleep 60
+          sleep 15
           node scripts/ci-superseded.mjs
 
   docs-checks:
@@ -132,14 +133,20 @@ jobs:
       # false runs them.
       dev_tools: ${{ needs.changes.outputs.dev_tools != 'false' }}
 
-  # The axe and keyboard checks of the built extension pages: platform
-  # independent, so they run once on Linux (Chrome is on the runner image)
-  # for every code change instead of tying page changes to macOS.
+  # The browser suite and shared Stash check run in parallel on Linux. The
+  # shared Stash fixture alone needs a scripted Rust host. The matrix result
+  # requires both suites to pass before the caller can approve the run.
   a11y:
-    name: Accessibility
+    name: Accessibility (${{ matrix.suite }})
     needs: changes
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.superseded != 'true'
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [browser, shared-stash]
+    env:
+      BRAUSER_REQUIRE_A11Y_TESTS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -147,15 +154,17 @@ jobs:
           node-version: "24.14.0"
           cache: npm
       - name: Install TypeScript tooling
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
       - name: Build unpacked Chrome extension
         run: npm run build:extension
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: matrix.suite == 'shared-stash'
         with:
           key: stash-browser
           workspaces: ". -> target/stash-browser"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the scripted host for the shared Stash check
+        if: matrix.suite == 'shared-stash'
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
@@ -164,15 +173,17 @@ jobs:
             sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev
           fi
           cargo build --locked -p brauser --features scripted-dialogs --bin brauser --target-dir target/stash-browser
-      - name: Check accessibility and shared Stash reading state
-        env:
-          BRAUSER_REQUIRE_A11Y_TESTS: "1"
+      - name: Find Chrome on the runner
         run: |
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
           test -n "$CHROME_PATH" || { echo "::error::no Chrome on the runner image"; exit 1; }
-          export CHROME_PATH
-          npm run test:a11y
-          node --test extension/tests/a11y/stash-shared-profiles.test.mjs
+          printf 'CHROME_PATH=%s\n' "$CHROME_PATH" >> "$GITHUB_ENV"
+      - name: Check accessibility and keyboard interactions
+        if: matrix.suite == 'browser'
+        run: npm run test:a11y
+      - name: Check shared Stash reading state
+        if: matrix.suite == 'shared-stash'
+        run: node --test extension/tests/a11y/stash-shared-profiles.test.mjs
 
   build-windows:
     name: Windows
@@ -243,8 +254,8 @@ jobs:
   # or was interrupted after it started, so this job asks the API whether the
   # macos-15 job ever ran a step; only a zero-step cancellation counts as
   # starvation. A real macos-15 failure (result 'failure') never falls back.
-  # build-os.yml runs two parallel jobs per OS (`build` and `scripted`), so
-  # this looks at every "macOS / ..." job: it is starvation only when no
+  # build-os.yml runs parallel platform jobs, so this looks at every
+  # "macOS / ..." job: it is starvation only when no
   # macos-15 job failed or was cancelled after starting, and at least one
   # was cancelled with zero steps run.
   # GitHub has no queue timeout for hosted jobs (job timeout-minutes only
@@ -268,7 +279,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JOBS_URL: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
           # "<caller job name> / <reusable workflow job name>"; the prefix
-          # matches both build-os.yml jobs, never "macOS fallback / ...".
+          # identifies every primary macOS job and excludes fallback jobs.
           JOB_PREFIX: "macOS / "
           PULLS_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
           RUN_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -348,7 +359,11 @@ jobs:
           test "$CHANGES" = success
           test "$PRIVACY" = success
           if [ "$DOCS_ONLY" = true ]; then
-            test "$DOCS" = success && test "$MACOS" = skipped && test "$WINDOWS" = skipped && test "$FUZZ" = skipped
+            test "$DOCS" = success
+            test "$MACOS" = skipped
+            test "$WINDOWS" = skipped
+            test "$A11Y" = skipped
+            test "$FUZZ" = skipped
             exit 0
           fi
           test "$WINDOWS" = success

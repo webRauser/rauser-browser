@@ -21,8 +21,8 @@
 #
 # Throughput (2026-11-03: 7 PRs open, ~60 min per PR one at a time):
 # - `batch_size: 3`: one CI run (~40 min with macOS) validates up to 3 PRs.
-# - `batch_max_wait_time: 3 min`: a batch that is not full starts after 3
-#   minutes, so a lone PR waits at most that long for company.
+# - `batch_max_wait_time: 30 seconds`: a lone PR starts promptly. The ten
+#   most recent draft batches each held one PR (2026-12-09).
 # - `max_parallel_checks: 2`: while one batch runs, the next is tested on top
 #   of it (speculatively). At most 2 CI runs at once.
 #
@@ -61,7 +61,7 @@ queue_rules:
   - name: default
     merge_method: merge
     batch_size: 3
-    batch_max_wait_time: 3 min
+    batch_max_wait_time: 30 seconds
     max_checks_retries: 1
     # Explicit, not `auto` (review N1): `auto` sets the timeout from this
     # queue's recent CI runtimes, and the recent drafts (#464 to #485) met
