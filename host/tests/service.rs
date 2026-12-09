@@ -26,7 +26,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 const HOST: &str = env!("CARGO_BIN_EXE_brauser");
-/// A valid §6.4 answer, already in the normalized form `result.json` keeps.
+/// A valid agent answer using the current summary field names.
 const ANSWER: &str = r#"{"overview":"A fake page.","description":"A fake summary.","key_points":["It is fake."],"document_type":"report","category":"news","keywords":["fake"],"metadata":{"authors":[],"owner":"","status":"","created":"","updated":"","version":""},"references":[],"read_scope":"whole","access":"ok","tags":{"technologies":[],"products":[],"people":[],"companies":[]},"importance":{"level":"medium","reason":"A test page."},"assessment":"Nothing new.","related_notes":[]}"#;
 /// Long enough for a slow machine; every wait polls and returns early.
 const WAIT: Duration = Duration::from_secs(20);
@@ -376,7 +376,10 @@ fn host_spawns_service_and_run_succeeds() {
     );
     let result: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("result.json")).unwrap()).unwrap();
-    assert_eq!(result, serde_json::from_str::<Value>(ANSWER).unwrap());
+    let mut recorded = serde_json::from_str::<serde_json::Map<String, Value>>(ANSWER).unwrap();
+    let tags = recorded.remove("tags").unwrap();
+    recorded.insert("entities".into(), tags);
+    assert_eq!(result, Value::Object(recorded));
     assert!(
         fs::read_to_string(dir.join("run.log"))
             .unwrap()

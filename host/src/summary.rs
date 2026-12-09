@@ -20,6 +20,7 @@ use anyhow::Result;
 use brauser_protocol::{HarnessId, ImportanceLevel, RecordKey, RecordKeyKind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Component, Path};
 use url::Url;
 
@@ -444,6 +445,20 @@ fn yaml_list(items: &[String]) -> String {
     format!("[{}]", items.join(", "))
 }
 
+/// A label that can be indexed as a grouped Obsidian tag.
+/// Every label is also kept as text in the full tag groups.
+fn frontmatter_tag(group: &str, name: &str) -> Option<String> {
+    let label = name.split_whitespace().collect::<Vec<_>>().join("-");
+    if label.is_empty()
+        || !label
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-'))
+    {
+        return None;
+    }
+    Some(format!("{group}/{label}"))
+}
+
 /// The page URL as a bracketed link destination. The canonical URL is
 /// host-normalized, but the page chooses it, and WHATWG serialization leaves
 /// a backtick, `$`, `!`, `[` and `]` raw in the query. Those become numeric
@@ -592,7 +607,17 @@ pub fn render_summary(doc: &SummaryDocument<'_>, style: LinkStyle) -> String {
     } else {
         format!("overview: {}\n", yaml_text(&answer.overview))
     };
-    let tag_fields: String = groups
+    let mut seen = HashSet::new();
+    let native_tags: Vec<_> = groups
+        .iter()
+        .flat_map(|(group, _, items)| {
+            items
+                .iter()
+                .filter_map(move |name| frontmatter_tag(group, name))
+        })
+        .filter(|tag| seen.insert(tag.to_lowercase()))
+        .collect();
+    let tag_groups: String = groups
         .iter()
         .map(|(key, _, items)| format!("  {key}: {}\n", yaml_list(items)))
         .collect();
@@ -621,7 +646,8 @@ pub fn render_summary(doc: &SummaryDocument<'_>, style: LinkStyle) -> String {
         category = yaml_text(&answer.category),
         importance = importance_str(answer.importance.level),
         keywords = yaml_list(&answer.keywords),
-        tags = tag_fields,
+        tags = yaml_list(&native_tags),
+        tag_groups = tag_groups,
         metadata = metadata_fields,
         read_scope = read_scope,
         harness = harness_str(doc.harness),
@@ -1707,7 +1733,8 @@ mod tests {
              category: \"technical specification\"\n\
              importance: high\n\
              keywords: [\"widget api\", \"wire format\"]\n\
-             tags:\n  technologies: [\"Rust\", \"SQLite\"]\n  products: [\"Widget\"]\n  people: []\n  companies: [\"Acme\"]\n\
+             tags: [\"technologies/Rust\", \"technologies/SQLite\", \"products/Widget\", \"companies/Acme\"]\n\
+             tag_groups:\n  technologies: [\"Rust\", \"SQLite\"]\n  products: [\"Widget\"]\n  people: []\n  companies: [\"Acme\"]\n\
              metadata:\n  authors: [\"Ann Lee\"]\n  status: \"approved\"\n  updated: \"2026-10-01\"\n\
              read_scope: whole\n\
              harness: codex\n\
@@ -1748,7 +1775,25 @@ mod tests {
     }
 
     #[test]
-    fn empty_entity_groups_and_related_notes_are_left_out() {
+    fn native_tags_are_flat_and_keep_original_names_in_the_groups() {
+        let key = url_record_key(PAGE_URL).unwrap();
+        let mut answer = answer();
+        answer.tags.technologies = vec!["Rust".into(), "rust".into(), "C++".into(), "数据".into()];
+        answer.tags.people = vec!["Ann Lee".into(), "Ann-Lee".into(), "Name/Other".into()];
+        let rendered = render_summary(
+            &document(&key, &answer, "Page note".into()),
+            LinkStyle::Wikilink,
+        );
+        assert!(rendered.contains(
+            "\ntags: [\"technologies/Rust\", \"technologies/数据\", \"products/Widget\", \"people/Ann-Lee\", \"companies/Acme\"]\n"
+        ));
+        assert!(rendered.contains(
+            "\ntag_groups:\n  technologies: [\"Rust\", \"rust\", \"C++\", \"数据\"]\n  products: [\"Widget\"]\n  people: [\"Ann Lee\", \"Ann-Lee\", \"Name/Other\"]\n"
+        ));
+    }
+
+    #[test]
+    fn empty_tag_groups_and_related_notes_are_left_out_of_the_body() {
         let (_root, vault) = fixed_vault();
         let key = url_record_key(PAGE_URL).unwrap();
         let mut answer = answer();
@@ -1781,6 +1826,7 @@ mod tests {
             assert!(!rendered.contains(absent), "{absent}: {rendered}");
         }
         assert!(rendered.contains("\nkeywords: []\n"), "{rendered}");
+        assert!(rendered.contains("\ntags: []\n"), "{rendered}");
         assert!(rendered.ends_with(
             "**Importance:** high — It defines the widget API. · **Read:** whole artifact\n\n## Summary\nA spec for widgets.\n\n## Key points\n- Widgets use v2.\n- v1 is retired in May.\n\n## Assessment\nFills a gap in the widget notes.\n"
         ), "{rendered}");

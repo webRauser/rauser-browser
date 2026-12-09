@@ -2090,7 +2090,8 @@ document_type: "book chapter"
 category: "research paper"
 importance: high
 keywords: ["replication", "failover", "replication lag"]
-tags:
+tags: ["technologies/PostgreSQL", "technologies/Kafka", "people/Martin-Kleppmann"]
+tag_groups:
   technologies: ["PostgreSQL", "Kafka"]
   products: []
   people: ["Martin Kleppmann"]
@@ -2140,7 +2141,9 @@ Related: notes/orders-db-failover.md
 
 **Frontmatter standard.** The host compiles the layout for the descriptive fields from Markdown.
 It writes the ownership block and session keys around that layout and encodes every inserted value before saving.
-New summaries use `tags` with technologies, products, people, and companies.
+New summaries store a flat `tags` list of group-qualified names that Obsidian can index.
+The `tag_groups` field keeps every name in its original group for structured readers.
+The body displays those same names under **Tags**.
 Older files with `entities` remain readable through the same ownership checks.
 See [the default frontmatter layout](host/src/standards/frontmatter.md).
 
@@ -2266,7 +2269,7 @@ sidecar and uses its compiled defaults on rollback.
 **The answer.** The service trims the final text, strips one surrounding code fence, and requires one JSON object (unknown keys are ignored). Fields are checked in `SUMMARY.md` order. `overview` is one line of 1–300 characters; `key_points` keeps at most 10 distinct non-blank lines of up to 500 characters and needs at least one; type and category are 1–64 characters with no control characters, and so is each of at most 20 distinct `keywords` (later ones are dropped); each tag group keeps at most 32 distinct non-blank items of up to 128 characters; `metadata` values are `""` or one line of up to 200 characters, with at most 32 distinct authors; `references` keeps the first 20 titled entries (titles one line of up to 300 characters) and blanks an address that is not `http`/`https` or has whitespace; `read_scope` is `whole`, `partial` or `page_only`, and `access` is `ok`, `sign_in`, `denied` or `not_found` (an older record reads as `ok`; a fresh non-`ok` answer must have `read_scope: page_only`, otherwise it is contradictory and follows the invalid-answer correction/failure path; a valid wall answer saves nothing, §5.2 Auto-summary step 5, and the run view's optional `RunAnswer.access` carries it only then); `description` is 1–2000 characters, the importance reason 1–300, and `assessment` 1–4000; the level and `read_scope` are matched case-insensitively. The run view projects a known `read_scope` into optional `RunAnswer.read_scope` (`whole`, `partial` or `page_only`); legacy answers omit it. Deploy host and extension together because an older extension rejects the extra reply field. This projection changes no stored answer format. The run record keeps the normalized answer; a record written before `overview`, `key_points`, `keywords`, `metadata`, `references` and `read_scope` existed still reads, with those empty. An older host cannot read a newer record's answer (`deny_unknown_fields`), so after a rollback its run card shows no answer for runs the newer host finished. `related_notes` keeps at most 32 entries and silently drops any that is absolute, contains `..`, is missing, is not a regular file, or resolves outside the knowledge base. `related_tabs` is optional (missing reads as none): it must be a list of objects with a string `url` and a `reason` of `""` or one line of up to 200 characters, at most 80 entries are looked at, and an entry is kept, once, only when its address matches one of the run's supplied open tabs once parsed, with that tab's own address and title; any other address is dropped silently (§5.2 Related open tabs). Every error names its field. An invalid answer, including an empty one, gets one repair turn; a second invalid answer fails the run as `invalid_output` and keeps the stream, and a repair turn that fails in the harness fails the run as `harness_failed`.
 
 
-The agent's JSON and the saved summary call the four named groups `tags`.
+The agent's JSON calls the four named groups `tags`.
 The parser accepts `entities` from a legacy response and refuses an answer containing both names.
 Private run records retain their earlier serialized key for recovery and rollback.
 

@@ -5,5 +5,6 @@ summarized_at: {summarized_at}
 category: {category}
 importance: {importance}
 keywords: {keywords}
-tags:
-{tags}{metadata}{read_scope}harness: {harness}
+tags: {tags}
+tag_groups:
+{tag_groups}{metadata}{read_scope}harness: {harness}
