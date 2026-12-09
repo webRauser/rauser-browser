@@ -1161,7 +1161,12 @@ Under **Connection options**, supply a test phrase when the default test has too
 An active connection receives the original trimmed View phrase and supplies the knowledge-base results in the API's order.
 The host supports HTTPS for public destinations and HTTP at a literal loopback address, and validates the socket addresses before connecting.
 Network requests use bounded JSON, platform certificate verification for HTTPS, and a fixed request budget. Redirects fail the request.
-Search results provide inert text excerpts and validated, explicitly opened web links. Local file paths in search responses confer no file access.
+Search results provide inert text excerpts and validated, explicitly opened web links.
+A literal-loopback result can identify a local document with an absolute Markdown `path` beneath the picker-approved knowledge base.
+The host retains the path relative to that folder and returns a connection-scoped result ID to a Workspace that requests document previews.
+Selecting the match opens the current file through the checked Markdown reader without sending its path or contents back to the API.
+The host checks revisions from the start of the search, selected folder identity, reserved locations, symlinks, and its normal file and preview limits.
+Matches without a readable document keep their excerpts and any validated source links.
 Saved summaries continue to arrive over their own native connection when the search API is slow or unavailable.
 **Search settings** opens the connection controls from the Workspace. **Use local folder** restores the local knowledge-base scan.
 

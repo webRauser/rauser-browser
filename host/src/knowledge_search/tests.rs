@@ -76,13 +76,14 @@ fn setup_saves_a_verifiable_binding_and_a_fresh_host_replays_it() {
     assert_eq!(calls, 1);
     assert!(!limited);
     assert_eq!(hits.len(), 2);
-    assert_eq!(hits[0].title, "Replay reference");
-    assert_eq!(hits[0].snippet, "Found the passage.");
+    assert_eq!(hits[0].item.title, "Replay reference");
+    assert_eq!(hits[0].item.snippet, "Found the passage.");
     assert_eq!(
-        hits[0].url.as_deref(),
+        hits[0].item.url.as_deref(),
         Some("https://docs.example.test/item")
     );
-    assert_eq!(hits[1].url, None);
+    assert_eq!(hits[1].item.url, None);
+    assert_eq!(hits[1].path.as_deref(), Some("/tmp/example.md"));
 
     let (local, _) =
         Settings::update_with(&replay, &saved.revision(), None, None, false, |_, _, _| {
@@ -121,19 +122,51 @@ fn get_discovers_the_query_name_and_encodes_the_original_phrase() {
 #[test]
 fn a_title_only_test_can_later_show_optional_excerpts_and_links() {
     let learned = Mapping::discover(&json!({"matches": [{"label": "First"}]})).unwrap();
-    let (hits, _) = learned.hits(&matches("Follow-up")).unwrap();
-    assert_eq!(hits[0].snippet, "Found the passage.");
+    let (hits, _) = learned.hits(&matches("Follow-up"), false).unwrap();
+    assert_eq!(hits[0].item.snippet, "Found the passage.");
     assert_eq!(
-        hits[0].url.as_deref(),
+        hits[0].item.url.as_deref(),
         Some("https://docs.example.test/item")
     );
-    assert_eq!(hits[1].url, None);
+    assert_eq!(hits[1].item.url, None);
+    assert_eq!(hits[1].path, None);
     let preferred =
         Mapping::discover(&json!({"matches": [{"label": "First", "snippet": "Preview"}]})).unwrap();
     let (hits, _) = preferred
-        .hits(&json!({"matches": [{"label": "Later", "snippet": "  ", "excerpt": "Use this"}]}))
+        .hits(
+            &json!({"matches": [{"label": "Later", "snippet": "  ", "excerpt": "Use this"}]}),
+            false,
+        )
         .unwrap();
-    assert_eq!(hits[0].snippet, "Use this");
+    assert_eq!(hits[0].item.snippet, "Use this");
+}
+
+#[test]
+fn remote_provider_paths_do_not_reach_the_reader() {
+    let folder = tempfile::tempdir().unwrap();
+    let config = ConfigStore::load_from(folder.path().join("config.toml"));
+    let remote = "https://docs.example.test/search";
+    let (saved, _) = Settings::update_with(
+        &config,
+        "missing",
+        Some(remote),
+        None,
+        true,
+        |_, method, _| {
+            Ok(if method == Method::Get {
+                post_spec()
+            } else {
+                matches("Example")
+            })
+        },
+    )
+    .unwrap();
+    let (hits, _) = Settings::search_with(&config, &saved.revision(), "query", |_, _, _| {
+        Ok(matches("Example"))
+    })
+    .unwrap();
+    assert_eq!(hits.len(), 2);
+    assert!(hits.iter().all(|hit| hit.path.is_none()));
 }
 
 #[test]

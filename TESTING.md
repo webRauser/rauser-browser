@@ -55,6 +55,9 @@ No test reads the user's live folders.
 For an external search connection, supply synthetic OpenAPI metadata and bounded search replies through the host transport seam.
 Verify explicit POST authorization, a known result before activation, rejection of stale saves, and replay from a fresh configuration reader with a different query.
 The built-page test exercises the URL field, independent summary results while the provider is pending or offline, inert excerpts, web links, and the switch back to local search.
+For a loopback result with a Markdown path, verify that only the issuing connection can open the matching file under the picker-approved knowledge base.
+Cover a changed provider, a replaced root, managed paths, symlinks, and the preview size limit.
+The built-page test verifies selection on the provider's search connection, excerpt fallback, and a late preview superseded by another selection.
 
 For Shortlist, keep a local Markdown document and an owned summary from separate Views and reopen both with a fresh connection and the same disposable profile.
 Check that a separate profile starts empty, repeated Keep retains one entry, and keyboard removal leaves the source file readable.

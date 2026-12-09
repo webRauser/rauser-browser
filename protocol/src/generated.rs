@@ -1918,6 +1918,8 @@ pub struct SearchKnowledgeBaseRequest {
     pub request_id: String,
     pub query: String,
     pub expected_revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_document_ids: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1927,6 +1929,8 @@ pub struct KnowledgeSearchResults {
     pub request_id: String,
     pub items: Vec<KnowledgeSearchHit>,
     pub limited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1936,6 +1940,8 @@ pub struct KnowledgeSearchHit {
     pub snippet: String,
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

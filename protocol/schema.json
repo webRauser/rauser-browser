@@ -4605,7 +4605,8 @@
         "protocol_version": { "type": "integer", "const": 8 },
         "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "query": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "expected_revision": { "type": "string", "minLength": 1, "maxLength": 64 }
+        "expected_revision": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "include_document_ids": { "type": "boolean", "description": "Opt in to connection-scoped preview IDs for eligible local results." }
       }
     },
     "KnowledgeSearchResults": {
@@ -4617,7 +4618,8 @@
         "protocol_version": { "type": "integer", "const": 8 },
         "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/KnowledgeSearchHit" } },
-        "limited": { "type": "boolean" }
+        "limited": { "type": "boolean" },
+        "scan_id": { "type": "string", "minLength": 36, "maxLength": 36, "description": "Identifies this set of readable results on the native connection." }
       }
     },
     "KnowledgeSearchHit": {
@@ -4627,7 +4629,8 @@
       "properties": {
         "title": { "type": "string", "minLength": 1, "maxLength": 240 },
         "snippet": { "type": "string", "maxLength": 800 },
-        "url": { "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 2048 }, { "type": "null" }] }
+        "url": { "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 2048 }, { "type": "null" }] },
+        "id": { "type": "integer", "minimum": 0, "maximum": 49, "description": "Present when the host can resolve this hit within the selected knowledge base." }
       }
     },
     "SearchDocumentWorkspaceRequest": {

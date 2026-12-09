@@ -1352,6 +1352,7 @@ export interface SearchKnowledgeBaseRequest {
   request_id: string;
   query: string;
   expected_revision: string;
+  include_document_ids?: boolean;
 }
 
 export interface KnowledgeSearchResults {
@@ -1360,12 +1361,14 @@ export interface KnowledgeSearchResults {
   request_id: string;
   items: KnowledgeSearchHit[];
   limited: boolean;
+  scan_id?: string;
 }
 
 export interface KnowledgeSearchHit {
   title: string;
   snippet: string;
   url: string | null;
+  id?: number;
 }
 
 export interface SearchDocumentWorkspaceRequest {
