@@ -43,7 +43,7 @@ const MAX_LOCATOR_BYTES: usize = 1024;
 const MAX_STORE_BYTES: u64 = 1024 * 1024;
 const PROOF_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Refusal {
     Invalid,
     Stale,
@@ -183,6 +183,7 @@ fn persisted_instance(file: &File, uuid_backed: bool, observed: Hash) -> Option<
 struct Scope {
     binding: Hash,
     root: Dir,
+    selected_path: PathBuf,
     excluded: Vec<PathBuf>,
     uuid_backed: bool,
     opened_instances: (Hash, Hash),
@@ -271,7 +272,7 @@ impl Scope {
         let explicit_kb = kind == Kind::Knowledge && storage.knowledge_base_dir.is_some();
         let binding = (
             kind,
-            chosen,
+            &chosen,
             canonical,
             grant,
             explicit_kb,
@@ -281,6 +282,7 @@ impl Scope {
         Some(Self {
             binding: digest(&serde_json::to_vec(&binding).ok()?),
             root,
+            selected_path: chosen,
             excluded,
             uuid_backed,
             opened_instances: (selected_observed, source_observed),
@@ -311,6 +313,34 @@ impl Scope {
 
     fn allows(&self, path: &Path) -> bool {
         !knowledge_path_excluded(&self.root, path, &self.excluded)
+    }
+
+    /// Reopen the current selection and compare only the transient identities
+    /// already checked for this request. Leave mount discovery outside the lock.
+    fn current_root(&self, kind: Kind) -> Option<Dir> {
+        let observed = self.selected_path.symlink_metadata().ok()?;
+        if !observed.is_dir() {
+            return None;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if observed.file_attributes() & 0x400 != 0 {
+                return None;
+            }
+        }
+        let selected = Dir::open_ambient_dir(&self.selected_path, ambient_authority()).ok()?;
+        if instance(&selected.try_clone().ok()?.into_std_file())? != self.opened_instances.0 {
+            return None;
+        }
+        match kind {
+            Kind::Knowledge => Some(selected),
+            Kind::Summary => {
+                let root = open_child(&selected, SUMMARIES_DIR).ok()?;
+                (instance(&root.try_clone().ok()?.into_std_file())? == self.opened_instances.1)
+                    .then_some(root)
+            }
+        }
     }
 }
 
@@ -404,7 +434,7 @@ impl Authority {
         &self,
         reference: &Reference,
         render: impl FnOnce(super::Document<'_>) -> T,
-    ) -> std::result::Result<T, State> {
+    ) -> std::result::Result<(T, CheckedRead), State> {
         let scope = self
             .scope(reference.kind)
             .filter(|scope| scope.binding == reference.scope)
@@ -421,7 +451,7 @@ impl Authority {
         if instance != reference.instance || digest(&read.bytes) != reference.digest {
             return Err(State::Changed);
         }
-        Ok(render(doc))
+        Ok((render(doc), read))
     }
 }
 
@@ -738,7 +768,8 @@ impl Store {
         })
     }
 
-    fn publish(self, lock: &ConfigLock) -> AnyResult<()> {
+    /// Return false if the publication fence refuses the staged update.
+    fn publish(self, lock: &ConfigLock, current: impl FnOnce() -> bool) -> AnyResult<bool> {
         let bytes = serde_json::to_vec(&self.contents)?;
         ensure!(
             bytes.len() as u64 <= MAX_STORE_BYTES,
@@ -763,6 +794,9 @@ impl Store {
             Self::read(&self.dir)?.map(|(_, version)| version) == self.original,
             "Shortlist store changed"
         );
+        if !current() {
+            return Ok(false);
+        }
         if self.original.is_some() {
             crate::fsutil::rename_in_dir(&self.dir, Path::new(&temporary), Path::new(STORE))?;
         } else {
@@ -772,7 +806,7 @@ impl Store {
         if sync_directory(&self.dir).is_err() {
             tracing::warn!("Shortlist published but directory sync failed");
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -810,6 +844,15 @@ impl Workspace {
         config: &mut ConfigStore,
         request: KeepWorkspaceDocumentRequest,
     ) -> Response {
+        self.keep_with(config, request, || {})
+    }
+
+    fn keep_with(
+        &mut self,
+        config: &mut ConfigStore,
+        request: KeepWorkspaceDocumentRequest,
+        before_lock: impl FnOnce(),
+    ) -> Response {
         let request_id = request.request_id;
         let kept = (|| -> Result<_> {
             let key = entry_request(&request.profile_key, &request.keep_token)?;
@@ -830,18 +873,32 @@ impl Workspace {
             {
                 return Err(Refusal::Stale);
             }
-            authority
+            let ((), read) = authority
                 .resolve(&proof.reference, |_| ())
                 .map_err(|_| Refusal::Stale)?;
             authority.recheck_folders(config)?;
+            let kind = proof.reference.kind;
+            let scope = authority.scope(kind).ok_or(Refusal::Stale)?;
+            let path = proof.reference.path();
+            before_lock();
             let (lock, mut store) = locked_store(config)?;
-            authority.fence(config, &lock)?;
-            if !proof.live() {
-                return Err(Refusal::Stale);
-            }
+            // Compare the checked handle evidence after the wait, right at
+            // publication. The full digest was verified outside the lock.
+            let current = || {
+                authority.fence(config, &lock).is_ok()
+                    && proof.live()
+                    && scope
+                        .current_root(kind)
+                        .is_some_and(|root| read.still_named(&root, &path))
+            };
             let (id, changed) = store.contents.keep(key, &proof.reference)?;
-            if changed {
-                store.publish(&lock).map_err(|_| Refusal::Store)?;
+            let confirmed = if changed {
+                store.publish(&lock, current).map_err(|_| Refusal::Store)?
+            } else {
+                current()
+            };
+            if !confirmed {
+                return Err(Refusal::Stale);
             }
             proof.receipt = Some(id.clone());
             Ok(id)
@@ -871,7 +928,13 @@ impl Workspace {
             let authority = Authority::capture(config, rows.iter().map(|row| row.reference.kind));
             let items = rows
                 .iter()
-                .map(|row| row.entry(authority.resolve(&row.reference, |doc| doc.title)))
+                .map(|row| {
+                    row.entry(
+                        authority
+                            .resolve(&row.reference, |doc| doc.title)
+                            .map(|(title, _)| title),
+                    )
+                })
                 .collect();
             validate_snapshot(config, key, &authority, &rows)?;
             Ok(items)
@@ -905,7 +968,7 @@ impl Workspace {
             });
             validate_snapshot(config, key, &authority, &rows)?;
             Ok(match result {
-                Ok((title, body, url, truncated)) => {
+                Ok(((title, body, url, truncated), _)) => {
                     (row.entry(Ok(title)), Some(body), url, truncated)
                 }
                 Err(state) => (row.entry(Err(state)), None, None, false),
@@ -935,7 +998,7 @@ impl Workspace {
             let key = entry_request(&request.profile_key, &request.id)?;
             let (lock, mut store) = locked_store(config)?;
             if store.contents.remove(key, &request.id) {
-                store.publish(&lock).map_err(|_| Refusal::Store)?;
+                store.publish(&lock, || true).map_err(|_| Refusal::Store)?;
             }
             Ok(())
         })();
@@ -953,6 +1016,116 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_refuses_a_document_edited_or_replaced_before_publication() {
+        use std::fs::{self, FileTimes};
+        use std::time::UNIX_EPOCH;
+
+        use brauser_protocol::StorageConfig;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let library = fixture.path().join("library");
+        fs::create_dir(&library).unwrap();
+        let mut config = ConfigStore::for_test(fixture.path().join("config.toml"));
+        let mut settings = crate::config::empty_config();
+        settings.storage = Some(StorageConfig {
+            root: library.to_str().unwrap().into(),
+            profile: "neutral".into(),
+            log_dir: "logs".into(),
+            pages_dir: "notes".into(),
+            later_dir: "later".into(),
+            artifacts_dir: "artifacts".into(),
+            summaries_dir: Some(SUMMARIES_DIR.into()),
+            knowledge_base_dir: None,
+        });
+        let grant = crate::vault::selected_root_identity(&library).unwrap();
+        assert!(
+            config
+                .update_with_grants(settings, "missing", Some(&grant), None, None)
+                .unwrap()
+                .is_some()
+        );
+
+        let key = "a".repeat(64);
+        let profile = profile_digest(&key).unwrap();
+        let candidate = |config: &ConfigStore, name: &str| {
+            let scope = Scope::open(config, Kind::Knowledge).unwrap();
+            let path = PathBuf::from(name);
+            let read = read_checked(&scope.root, &path).unwrap();
+            let found = Location {
+                kind: Kind::Knowledge,
+                path,
+                digest: digest(&read.bytes),
+                instance: read.instance,
+            };
+            let proof = Proof::for_preview(config, profile, &found, &read).unwrap();
+            let request = KeepWorkspaceDocumentRequest {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "fixture".into(),
+                profile_key: key.clone(),
+                keep_token: proof.token(),
+            };
+            (
+                Workspace {
+                    proof: Some(proof),
+                    ..Workspace::default()
+                },
+                request,
+            )
+        };
+
+        for name in ["edited.md", "replaced.md", "duplicate.md", "root.md"] {
+            let path = library.join(name);
+            fs::write(&path, "# Initial").unwrap();
+            if name == "duplicate.md" {
+                let (mut workspace, request) = candidate(&config, name);
+                assert!(matches!(
+                    workspace.keep(&mut config, request),
+                    Response::WorkspaceDocumentKept(_)
+                ));
+            }
+            let (mut workspace, request) = candidate(&config, name);
+            let expected_rows = snapshot(&config, profile).unwrap().len();
+            let competing_lock = config.lock_for_read().unwrap();
+            let mut validated = false;
+            let response = workspace.keep_with(&mut config, request, || {
+                // Initial validation has finished. Change the source before
+                // the competing lock lets this Keep reach its commit fence.
+                validated = true;
+                match name {
+                    "replaced.md" => {
+                        fs::rename(&path, library.join("original.md")).unwrap();
+                        fs::write(&path, "# Initial").unwrap();
+                    }
+                    "root.md" => {
+                        fs::rename(&library, fixture.path().join("old-library")).unwrap();
+                        fs::create_dir(&library).unwrap();
+                        fs::write(&path, "# Initial").unwrap();
+                    }
+                    _ => {
+                        fs::write(&path, "# Updated").unwrap();
+                        File::options()
+                            .write(true)
+                            .open(&path)
+                            .unwrap()
+                            .set_times(
+                                FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(2)),
+                            )
+                            .unwrap();
+                    }
+                }
+                drop(competing_lock);
+            });
+            assert!(validated, "{name}: Keep did not finish initial validation");
+            assert!(
+                matches!(response, Response::Error(ref error) if error.code == ErrorCode::Conflict),
+                "{name}: {response:?}"
+            );
+            assert!(workspace.proof.unwrap().receipt.is_none());
+            assert_eq!(snapshot(&config, profile).unwrap().len(), expected_rows);
+        }
+    }
 
     #[cfg(unix)]
     #[test]
