@@ -1659,8 +1659,8 @@ Settings opens on Capture with a section rail for Capture, Folders, AI & summari
 Each section has a URL fragment and supports browser history.
 The worker accepts Settings messages from the extension's exact Settings resource with or without a fragment.
 Switching sections moves focus to the destination heading and keeps edits in the same page and config session.
-The two sidebar handoffs open the Capture editor and leave the Capture fragment after the handoff is read.
-A draft retrieved while the user is in another section stays ready and receives focus when they return to Capture.
+The two sidebar handoffs open the Capture editor and normalize the consumed link to the Capture fragment, including on Back navigation.
+An incoming draft waits for the current adapter edit to finish. It stays ready while the user is in another section and receives focus when they return to Capture.
 Users can switch sections during an operation and find its result when they return.
 
 Capture shows the current state and its next action.

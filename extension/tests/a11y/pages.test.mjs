@@ -88,10 +88,18 @@ for (const handoff of ["draft", "adapter-review"]) {
     await page.locator("#adapter-editor:not([hidden])").waitFor({ state: "attached" });
     assert.equal(new URL(page.url()).hash, "#folders");
     await focused(page, "#settings-folders-heading");
-    await activate(page, "#settings-link-capture");
+    await page.goBack();
     await page.locator("#adapter-editor-heading").waitFor();
     await focused(page, "#adapter-editor-heading");
+    assert.equal(new URL(page.url()).hash, "#capture");
     assert.equal(await page.evaluate(() => fixture.requests.some(({ type }) => type === "update_config")), false);
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await page.waitForFunction(() => typeof fixture.releaseHello === "function");
+    await page.evaluate(() => fixture.releaseHello());
+    await page.locator("#new-adapter:enabled").waitFor();
+    assert.equal(await page.locator("#adapter-editor").isVisible(), false);
+    assert.equal(await page.locator("#status").textContent(), "");
   });
 }
 
@@ -117,6 +125,42 @@ test("A delayed capture draft stays ready until the user returns to Capture", as
   await page.keyboard.press("Escape");
   await focused(page, "#new-adapter");
 });
+
+for (const finish of ["save", "cancel"]) {
+  test(`A delayed draft waits for ${finish} of an open capture rule edit`, async (t) => {
+    const draft = draftHandoff("settings-queued", settingsAdapter.origin, [settingsAdapter], [], [], Date.now());
+    const key = handoffKey(draft.id);
+    const page = await browserFixture(t, "options", "configured", {
+      hash: `#draft=${draft.id}`, sessionStorageSeed: { [key]: draft }, holdSessionKey: key,
+    });
+    if (!page) return;
+    await page.waitForFunction(() => typeof fixture.releaseSessionRead === "function");
+    await activate(page, "#new-adapter");
+    const manualRule = JSON.stringify({ ...settingsAdapter, origin: "https://manual.example" });
+    await page.locator("#adapter-json").fill(manualRule);
+    await activate(page, "#settings-link-folders");
+    await page.locator("#settings-folders-heading").waitFor();
+    await page.evaluate(() => fixture.releaseSessionRead());
+    await page.waitForFunction(async (storageKey) => !(storageKey in await chrome.storage.session.get(null)), key);
+    await focused(page, "#settings-folders-heading");
+    await activate(page, "#settings-link-capture");
+    await page.locator("#adapter-editor-heading").waitFor();
+    assert.equal(await page.locator("#adapter-json").inputValue(), manualRule);
+    assert.equal(await page.evaluate(() => fixture.requests.some(({ type }) => type === "update_config")), false);
+
+    if (finish === "save") await activate(page, "#save-adapter");
+    else await activate(page, "#cancel-adapter");
+    await page.getByRole("heading", { name: "Review drafted capture rules for work.example" }).waitFor();
+    await focused(page, "#adapter-editor-heading");
+    assert.equal(await page.evaluate(() => fixture.heldSessionReads), 1);
+    const saved = finish === "save";
+    assert.equal(await page.evaluate(() => fixture.requests.filter(({ type }) => type === "update_config").length), saved ? 1 : 0);
+    assert.deepEqual(await page.evaluate(() => fixture.config.adapters.artifacts.map(({ origin }) => origin)),
+      saved ? ["https://manual.example"] : []);
+    await page.keyboard.press("Escape");
+    await focused(page, "#new-adapter");
+  });
+}
 
 test("Diagnostics keeps a delayed maintenance conflict beside its action", async (t) => {
   const page = await browserFixture(t, "options", "configured", { hash: "#diagnostics" });
@@ -152,6 +196,21 @@ test("A folder repair result stays visible alongside the host configuration warn
   await activate(page, "#choose-capture-folder");
   await page.locator("#status").filter({ hasText: "Folder selection was canceled" }).waitFor();
   assert.equal(await page.locator("#settings-global-status").isVisible(), true);
+});
+
+test("Feedback leaves keyboard focus visible after scrolling in Folders", async (t) => {
+  const page = await browserFixture(t, "options", "configured", { hash: "#folders", viewport: { width: 1024, height: 480 } });
+  if (!page) return;
+  await activate(page, "#choose-folder");
+  await page.locator("#status").filter({ hasText: "Folder selection was canceled" }).waitFor();
+  await page.locator("#choose-folder").focus();
+  const storageDetails = page.getByText("What Brauser stores here", { exact: true });
+  await storageDetails.evaluate((node) => window.scrollBy(0, node.getBoundingClientRect().top - 24));
+  await page.keyboard.press("Tab");
+  assert.equal(await storageDetails.evaluate((node) => {
+    const { x, y, height } = node.getBoundingClientRect();
+    return document.activeElement === node && node.contains(document.elementFromPoint(x + 20, y + height / 2));
+  }), true);
 });
 
 test("Moving a capture rule keeps its details and keyboard position", async (t) => {
@@ -192,6 +251,15 @@ test("Paused capture keeps the resume action and invalid rules require confirmat
   await focused(repair, "#review-reset-adapters");
   assert.equal(await repair.locator("#reset-adapters").isVisible(), false);
   assert.equal(await repair.evaluate(() => fixture.requests.some(({ type }) => type === "update_config")), false);
+});
+
+test("The pause action can clear an enabled capture state with no rules", async (t) => {
+  const page = await browserFixture(t, "options", "configured");
+  if (!page) return;
+  await page.getByRole("heading", { name: "No capture sites yet" }).waitFor();
+  await activate(page, "#pause-capture");
+  await page.waitForFunction(() => fixture.config.capture_enabled === false);
+  assert.equal(await page.locator("#resume-capture").isVisible(), false);
 });
 
 for (const colorScheme of ["light", "dark"]) {

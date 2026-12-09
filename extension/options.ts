@@ -82,6 +82,7 @@ const hostBuild = element<HTMLSpanElement>("host-build");
 
 let hostVersion: string | null = null;
 const launchFragment = location.hash;
+let consumedHandoff: string | null = null;
 
 const settingsSections = ["capture", "folders", "ai", "tasks", "diagnostics"] as const;
 type SettingsSection = typeof settingsSections[number];
@@ -92,7 +93,14 @@ function currentSettingsSection(): SettingsSection {
   return settingsSections.find((section) => location.hash === `#${section}`) ?? "capture";
 }
 
+function normalizeConsumedHandoff(): void {
+  if (location.hash === consumedHandoff && typeof history !== "undefined") {
+    history.replaceState(null, "", "#capture");
+  }
+}
+
 function showSettingsSection(moveFocus = false): void {
+  normalizeConsumedHandoff();
   // Unrecognized fragments, including the panel's one-time review links,
   // land with the capture controls. Their payload is handled after load.
   const selected = currentSettingsSection();
@@ -221,6 +229,7 @@ type AdapterEdit =
 
 let adapterEdit: AdapterEdit | null = null;
 let adapterOpener: HTMLElement | null = null;
+let pendingDraft: DraftHandoff | null = null;
 let revealEditorOnCapture = false;
 // Until the user types in a family's scope field, its typed text follows the
 // configured scope values for that origin (as GitHub's organization field
@@ -384,9 +393,8 @@ function updateControls(): void {
   addTaskFolder.disabled = !connected || busy || repairing || !session.config?.storage;
   element<HTMLButtonElement>("refresh-task-folders").disabled = busy || !connected;
   for (const button of taskFoldersList.querySelectorAll("button")) button.disabled = busy || !connected;
-  pauseButton.disabled = !connected || busy || repairing || session.config?.capture_enabled !== true;
-  pauseButton.hidden = !connected || repairing || needsFolder || config?.capture_enabled !== true ||
-    (siteCount === 0 && !repairingAdapters && !pendingPause);
+  pauseButton.hidden = !connected || repairing || config?.capture_enabled !== true;
+  pauseButton.disabled = busy || pauseButton.hidden;
   pauseButton.textContent = pendingPause ? "Finish pausing capture" : "Pause capture and clear pending visits";
   // The host refuses capture without a home folder, and capture has nothing
   // to record until some site has an adapter.
@@ -1306,7 +1314,8 @@ function adapterReviewHandoff(hash: string): { identity: string; rule: AdapterRu
  * until the editor's Save. The hash is cleared so a reload does not reopen. */
 function openHandedOffAdapterReview(hash: string): void {
   if (!hash.startsWith("#adapter-review=")) return;
-  if (location.hash === hash && typeof history !== "undefined") history.replaceState(null, "", "#capture");
+  consumedHandoff = hash;
+  normalizeConsumedHandoff();
   const handoff = adapterReviewHandoff(hash);
   if (!handoff || busy || !session.config) return;
   const index = session.config.adapters.artifacts.findIndex((adapter) => adapterIdentity(adapter) === handoff.identity);
@@ -1332,12 +1341,14 @@ function openHandedOffAdapterReview(hash: string): void {
 
 function focusAdapterOpener(opener: HTMLElement | null): void {
   // A save may have rebuilt the gallery/list that contained the opener.
-  const target = opener?.isConnected && opener !== document.body ? opener : newAdapterButton;
+  const target = opener?.isConnected && opener !== document.body && !adapterEditor.contains(opener) ? opener : newAdapterButton;
   target.focus();
 }
 
 function closeAdapterEditor(): void {
+  const opener = adapterOpener;
   adapterEdit = null;
+  adapterOpener = null;
   revealEditorOnCapture = false;
   adapterEditor.hidden = true;
   siteBundleReview.hidden = true;
@@ -1352,8 +1363,7 @@ function closeAdapterEditor(): void {
   adapterValidation.textContent = "";
   adapterPreview.replaceChildren();
   updateControls();
-  if (!busy) focusAdapterOpener(adapterOpener);
-  adapterOpener = null;
+  if (!busy && !openPendingDraft()) focusAdapterOpener(opener);
 }
 
 /**
@@ -1370,6 +1380,7 @@ async function saveAdapterDocument(
   // Every settings save keeps contained adapters ahead of their container's
   // catch-all, whichever path built the document.
   const document: AdapterDocument = { ...proposed, artifacts: orderContainedFirst(proposed.artifacts) };
+  const edit = adapterEdit;
   const hadEditorFocus = adapterEditor.contains(globalThis.document.activeElement);
   const opener = adapterOpener;
   busy = true;
@@ -1394,7 +1405,7 @@ async function saveAdapterDocument(
       }, selection?.token ?? null);
     });
     if (selection && picker === selection) picker = null;
-    closeAdapterEditor();
+    if (adapterEdit === edit) closeAdapterEditor();
     if (warning) showCapture(`${success} ${warning}`, true);
     else showCapture(success);
   } catch (error) {
@@ -1403,7 +1414,7 @@ async function saveAdapterDocument(
   } finally {
     busy = false;
     renderConfig();
-    if (hadEditorFocus && adapterEdit === null && globalThis.document.activeElement === globalThis.document.body) {
+    if (!openPendingDraft() && hadEditorFocus && adapterEdit === null && globalThis.document.activeElement === globalThis.document.body) {
       focusAdapterOpener(opener);
     }
   }
@@ -1418,6 +1429,7 @@ async function saveAdapterDocument(
  */
 async function resetAdapters(): Promise<void> {
   if (!session.config || !session.adapterIssue || busy || reviewedResetRevision === null || reviewedResetRevision !== session.revision) return;
+  const edit = adapterEdit;
   reviewedResetRevision = null;
   busy = true;
   updateControls();
@@ -1429,7 +1441,7 @@ async function resetAdapters(): Promise<void> {
         await session.saveConfig({ ...session.config!, capture_enabled: false }, null);
       }
     });
-    closeAdapterEditor();
+    if (adapterEdit === edit) closeAdapterEditor();
     showCapture("Invalid adapter rules removed; automatic capture remains off until new rules are added.");
   } catch (error) {
     showCapture(`Could not remove the artifact adapters: ${describe(error)}`, true);
@@ -1437,6 +1449,7 @@ async function resetAdapters(): Promise<void> {
   } finally {
     busy = false;
     renderConfig();
+    openPendingDraft();
   }
 }
 
@@ -1524,16 +1537,26 @@ async function openHandedOffDraft(hash: string): Promise<void> {
     showCapture(`Could not open the Capture Site draft: ${describe(error)}`, true);
     return;
   }
-  if (location.hash === hash && typeof history !== "undefined") history.replaceState(null, "", "#capture");
+  consumedHandoff = hash;
+  normalizeConsumedHandoff();
   if (!entry) {
     showCapture("This Capture Site draft expired or was already opened. Open Capture Site on the page again.", true);
     return;
   }
   if (!session.config) return;
+  pendingDraft = entry;
+  openPendingDraft();
+}
+
+function openPendingDraft(): boolean {
+  if (!pendingDraft || adapterEdit !== null) return false;
+  const entry = pendingDraft;
+  pendingDraft = null;
   // An empty draft starts from a template; every rule in it is the user's.
   const adapters = entry.adapters.length ? entry.adapters : [newAdapter(entry.origin)];
   openAdapterEditor({ kind: "draft", handoff: entry }, adapters,
     `Review drafted capture rules for ${new URL(entry.origin).host}`);
+  return true;
 }
 
 async function removeAdapter(index: number): Promise<void> {
