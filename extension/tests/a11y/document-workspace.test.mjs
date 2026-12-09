@@ -570,15 +570,15 @@ test("Shortlist cold opening redacts changed and missing entries and supports ke
   const { page, calls } = await shortlistPage(t, context, host, "shortlist", { seed: true, blockViewReads: true });
   await shortlistOpen(page, SUMMARY).waitFor();
   await focusOn(shortlistHeading(page));
-  await activate(page, shortlistOpen(page, SUMMARY));
-  await readFact(page, SUMMARY);
+  await activate(page, shortlistOpen(page, AGENDA));
+  await readFact(page, AGENDA);
   await focusOn(page.locator("#preview-heading"));
-  await backToShortlist(page).click();
-  await focusOn(shortlistOpen(page, SUMMARY));
+  await activate(page, backToShortlist(page));
+  await focusOn(shortlistOpen(page, AGENDA));
 
   for (const [item, state, label] of [[AGENDA, "changed", "Document changed"], [ARCHIVE, "unavailable", "Unavailable document"]]) {
     host.states.set(item.id, state);
-    await shortlistOpen(page, item).click();
+    await activate(page, shortlistOpen(page, item));
     await page.getByText(label, { exact: true }).first().waitFor();
     const staleTitle = await page.evaluate((title) => {
       return document.body.textContent.includes(title) || [...document.querySelectorAll("[aria-label], [title]")]
@@ -606,7 +606,7 @@ test("Shortlist cold opening redacts changed and missing entries and supports ke
   // again independently of any Shortlist reference.
   apiActive = false;
   await page.evaluate(() => { fixture.blockViewReads = false; });
-  await activate(page, page.getByRole("button", { name: "Back to Views", exact: true }));
+  await page.getByRole("button", { name: "Back to Views", exact: true }).click();
   await focusOn(shortlistOpener(page));
   assert.equal(await page.getByLabel("Saved View").inputValue(), "");
   await page.getByLabel("Saved View").selectOption({ label: WITNESS_VIEW });
@@ -617,12 +617,16 @@ test("Shortlist cold opening redacts changed and missing entries and supports ke
 test("Shortlist parks an active View and discards late readers across panes", { timeout: 35_000 }, async (t) => {
   const browser = await a11yBrowser(t);
   if (!browser) return;
-  t.after(() => browser.close());
-  const context = await shortlistContext(t, browser);
   const viewRead = holdReply();
   const shortlistRead = holdReply();
   const continuation = holdReply();
   const provider = holdReply();
+  const heldReplies = [viewRead, shortlistRead, continuation, provider];
+  t.after(() => {
+    for (const reply of heldReplies) reply.release();
+    return browser.close();
+  });
+  const context = await shortlistContext(t, browser);
   const host = shortlistHost({
     seed: [SUMMARY, AGENDA], provider: true,
     intercept(request) {
@@ -660,7 +664,7 @@ test("Shortlist parks an active View and discards late readers across panes", { 
   await backToShortlist(page).click();
   await shortlistOpen(page, AGENDA).click();
   await readFact(page, AGENDA);
-  for (const held of [viewRead, shortlistRead, continuation, provider]) held.release();
+  for (const reply of heldReplies) reply.release();
   await Promise.all([
     waitForReply(page, "read_workspace_document"),
     waitForReply(page, "open_workspace_shortlist_item", 2),
