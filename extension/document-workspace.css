@@ -35,7 +35,7 @@ button:enabled { cursor: pointer; }
 button:hover:enabled { background: var(--brauser-hover); }
 :focus-visible { outline: 2px solid var(--brauser-action); outline-offset: 2px; }
 
-.workspace-header, .workspace-controls {
+.workspace-header, .workspace-controls, .reader-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -43,6 +43,7 @@ button:hover:enabled { background: var(--brauser-hover); }
 }
 .workspace-header { justify-content: space-between; }
 .workspace-controls select { max-inline-size: min(32ch, 100%); }
+#view-controls { min-inline-size: 0; }
 .workspace-status {
   min-block-size: 42px;
   padding-block: 10px;
@@ -73,6 +74,18 @@ button:hover:enabled { background: var(--brauser-hover); }
   border-block-end: 1px solid var(--brauser-edge);
 }
 .document-reader > header { overflow-wrap: anywhere; }
+.reader-actions:has(> :not([hidden])), #keep-status:not(:empty) { margin-block-start: 8px; }
+#shortlist-heading:focus-visible { outline-offset: -3px; }
+#shortlist-retry { margin-block-start: 8px; }
+.shortlist-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 4px;
+}
+.shortlist-entry > div { padding: 5px 10px; overflow-wrap: anywhere; }
+.shortlist-entry [aria-disabled="true"], #workspace-keep[aria-disabled="true"] { opacity: .7; }
 .results-scroll, .reader-scroll {
   overflow: auto;
   padding: 12px;
