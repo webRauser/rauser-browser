@@ -57,6 +57,7 @@ await copyFile(join(markdownItDir, "LICENSE"), join(outputDir, "vendor", "markdo
 for (const name of [
   "adapter-repair-settings.js",
   "explorer.js", "explorer-model.js", "explorer-handoff.js", "stash.js", "document-views.js", "document-workspace.js",
+  "knowledge-search-settings.js",
   "task-command-settings.js",
   "sharing-drafts.js", "sharing-draft-panel.js",
   "task-notifications.js", "task-notification-settings.js", "theme.js",

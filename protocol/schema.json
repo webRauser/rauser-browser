@@ -1674,6 +1674,9 @@
       "oneOf": [
         { "$ref": "#/$defs/SearchDocumentWorkspaceRequest" },
         { "$ref": "#/$defs/ReadWorkspaceDocumentRequest" },
+        { "$ref": "#/$defs/GetKnowledgeSearchRequest" },
+        { "$ref": "#/$defs/SetKnowledgeSearchRequest" },
+        { "$ref": "#/$defs/SearchKnowledgeBaseRequest" },
         { "$ref": "#/$defs/StageOutboundLinksRequest" },
         { "$ref": "#/$defs/PublishOutboundLinksRequest" },
         { "$ref": "#/$defs/DrainOutboundLinksRequest" },
@@ -1777,6 +1780,8 @@
     "Response": {
       "oneOf": [
         { "$ref": "#/$defs/DocumentWorkspaceBatch" },
+        { "$ref": "#/$defs/KnowledgeSearchStatus" },
+        { "$ref": "#/$defs/KnowledgeSearchResults" },
         { "$ref": "#/$defs/WorkspaceDocument" },
         { "$ref": "#/$defs/OutboundLinksStaged" },
         { "$ref": "#/$defs/OutboundLinksDrained" },
@@ -4544,6 +4549,79 @@
         "relative_path": { "type": "string", "minLength": 1, "maxLength": 4096 }
       }
     },
+    "GetKnowledgeSearchRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol_version", "request_id"],
+      "properties": {
+        "type": { "const": "get_knowledge_search" },
+        "protocol_version": { "type": "integer", "const": 8 },
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "SetKnowledgeSearchRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Verify one search endpoint from its published API description and activate it. A null URL selects local search.",
+      "required": ["type", "protocol_version", "request_id", "expected_revision", "url"],
+      "properties": {
+        "type": { "const": "set_knowledge_search" },
+        "protocol_version": { "type": "integer", "const": 8 },
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "expected_revision": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "url": { "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 2048 }, { "type": "null" }] },
+        "sample_query": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "allow_post": { "type": "boolean", "description": "The user authorizes testing a documented read-only POST search at this exact URL." }
+      }
+    },
+    "KnowledgeSearchStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol_version", "request_id", "revision", "url"],
+      "properties": {
+        "type": { "const": "knowledge_search_status" },
+        "protocol_version": { "type": "integer", "const": 8 },
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "revision": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "url": { "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 2048 }, { "type": "null" }] },
+        "sample_title": { "type": "string", "minLength": 1, "maxLength": 240 }
+      }
+    },
+    "SearchKnowledgeBaseRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Use the verified knowledge-base search connection at the given revision.",
+      "required": ["type", "protocol_version", "request_id", "query", "expected_revision"],
+      "properties": {
+        "type": { "const": "search_knowledge_base" },
+        "protocol_version": { "type": "integer", "const": 8 },
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "query": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "expected_revision": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "KnowledgeSearchResults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol_version", "request_id", "items", "limited"],
+      "properties": {
+        "type": { "const": "knowledge_search_results" },
+        "protocol_version": { "type": "integer", "const": 8 },
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/KnowledgeSearchHit" } },
+        "limited": { "type": "boolean" }
+      }
+    },
+    "KnowledgeSearchHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "snippet", "url"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "snippet": { "type": "string", "maxLength": 800 },
+        "url": { "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 2048 }, { "type": "null" }] }
+      }
+    },
     "SearchDocumentWorkspaceRequest": {
       "type": "object",
       "additionalProperties": false,
@@ -4584,7 +4662,8 @@
               "type": "null"
             }
           ]
-        }
+        },
+        "summaries_only": { "type": "boolean", "description": "Skip the local knowledge base for a View using the external search connection." }
       }
     },
     "DocumentWorkspaceBatch": {

@@ -15,10 +15,12 @@
           <label for="saved-view">Saved View</label>
           <select id="saved-view" disabled><option value="">Choose a View</option></select>
           <button id="workspace-refresh" type="button" disabled>Refresh</button>
+          <a href="options.html#knowledge-base-search" target="_blank" rel="noopener">Search settings</a>
           <button type="button" data-theme-toggle aria-pressed="true" title="Switch to light mode">Dark mode</button>
         </div>
       </header>
       <p id="workspace-status" class="workspace-status" role="status">Loading saved Views…</p>
+      <p id="workspace-provider-status" class="workspace-status" role="status" hidden></p>
       <div class="workspace" id="workspace" hidden>
         <section class="document-library" aria-labelledby="matches-heading">
           <h2 id="matches-heading">Matches</h2>

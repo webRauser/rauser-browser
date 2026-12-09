@@ -32,6 +32,7 @@ pub mod frame;
 mod fsutil;
 pub mod harness;
 pub mod index;
+mod knowledge_search;
 // Tests that need Unix sockets skip under a sandbox that denies them, unless
 // BRAUSER_REQUIRE_IPC_TESTS=1 (CI). Test and scripted-dialogs builds only.
 #[cfg(all(unix, any(test, feature = "scripted-dialogs")))]
