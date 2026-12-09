@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::{
     CheckedRead, Kind, Location, MAX_DEPTH, Workspace, digest, document, knowledge_exclusions,
-    open_child, preview_body, read_checked, refresh_config, strip_prefix,
+    knowledge_path_excluded, open_child, preview_body, read_checked, refresh_config,
 };
 #[cfg(target_os = "macos")]
 use super::{checked_file, same_occupant};
@@ -310,10 +310,7 @@ impl Scope {
     }
 
     fn allows(&self, path: &Path) -> bool {
-        !self
-            .excluded
-            .iter()
-            .any(|reserved| strip_prefix(path, reserved).is_some())
+        !knowledge_path_excluded(&self.root, path, &self.excluded)
     }
 }
 
