@@ -10,7 +10,7 @@ import {
 // --- The page card (redesign, 2026-11-02) ----------------------------------
 
 test("the page card shows a title and has no address or context editor", () => {
-  assert.match(PANEL_HTML, /<p id="page-title" class="page-title">/);
+  assert.match(PANEL_HTML, /<h2 id="page-title" class="page-title" tabindex="0">/);
   assert.doesNotMatch(PANEL_HTML, /id="(?:page-url|artifact-why|save-why)"/);
   assert.match(PANEL_HTML, /<span id="page-glyph"[^>]*aria-hidden="true"/);
 });
@@ -94,7 +94,7 @@ test("page and Recent show the overview and type as literal text", async () => {
     // The overview is prose; its labels are chips, all literal text.
     assert.equal(page.el("page-summary-text").textContent, overview);
     assert.deepEqual(page.el("page-summary-chips").children.map((chip) => chip.textContent),
-      ["specification", "technical specification", "High"]);
+      ["specification", "technical specification", "High importance"]);
     assert.equal(page.el("page-summary-chips").children[2].dataset.tone, "high");
     assert.equal(page.el("page-summary-chips").children[2].title, "High importance");
     assert.equal(page.el("summarize-label").textContent, "Summarize again");

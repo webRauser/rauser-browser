@@ -487,7 +487,7 @@ test("a summarized page keeps its refresh action named and keyboard-operable", a
     if (!page) return;
     await page.locator("#page-summary:visible").waitFor();
     await page.locator("#page-summary-coverage").filter({ hasText: "Browser page only" }).waitFor();
-    await page.getByRole("button", { name: /Summarized.*Open saved summary/ }).waitFor();
+    await page.getByRole("button", { name: "Read summary" }).waitFor();
     assert.equal(await page.locator("#page-actions #summarize").count(), 1);
     await page.getByRole("button", { name: "Summarize again" }).waitFor();
     // Only the icon shows: the label is clipped to the visually hidden 1px box.

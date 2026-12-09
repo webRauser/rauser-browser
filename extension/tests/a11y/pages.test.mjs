@@ -479,7 +479,7 @@ for (const colorScheme of ["light", "dark"]) {
     });
     await page.locator("#page-unusable").waitFor();
     assert.equal(await directory.isVisible(), false);
-    assert.equal(await page.locator("#page-note").isVisible(), true);
+    assert.equal(await page.locator("#page-note").isVisible(), false);
 
     await page.evaluate(() => {
       fixture.tab.url = chrome.runtime.getURL("tasks.html?source=directory#run");
@@ -921,21 +921,41 @@ async function assertFitsViewport(page, popover = null) {
   }
 }
 
-test("the importance chip stays legible alongside long summary labels at 320 pixels", async (t) => {
+test("the narrow panel keeps page details legible and reachable by keyboard", async (t) => {
   const page = await browserFixture(t, "panel", "configured", {
     viewport: { width: 320, height: 640 },
+    pageTitle: "Plan the phased rollout and review the long reference " + "component".repeat(15),
     summary: {
       summarized_at: new Date().toISOString(),
-      document_type: "D".repeat(64), category: "C".repeat(64), importance: "medium",
+      document_type: "Decision", category: "Cross-functional release and operations planning reference", importance: "medium",
       summary_path: "summaries/evidence.summary.md", harness: "codex",
-      overview: "Saved validation evidence.",
+      overview: "The team agreed to stage the rollout. ".repeat(6),
     },
   });
   if (!page) return;
-  const importance = page.locator("#page-summary-chips").getByText("Medium", { exact: true });
-  await importance.waitFor();
-  assert.equal(await importance.evaluate((chip) => chip.scrollWidth <= chip.clientWidth), true,
-    "importance text fits inside its chip");
+  for (const label of ["Decision", "Medium importance"]) {
+    const chip = page.locator("#page-summary-chips").getByText(label, { exact: true });
+    await chip.waitFor();
+    assert.equal(await chip.evaluate((element) => element.scrollWidth <= element.clientWidth), true,
+      `${label} fits inside its chip`);
+  }
+  const shell = await shellPositions(page);
+  const title = page.locator("#page-title");
+  const clamped = await title.boundingBox();
+  await activate(page, title, null);
+  const expanded = await title.boundingBox();
+  assert.ok(clamped && expanded && expanded.height > clamped.height, "keyboard focus reveals the full title");
+  await activate(page, "#page-summary-open");
+  const reader = page.getByRole("dialog");
+  await reader.getByRole("heading", { name: "Key points" }).waitFor();
+  await page.keyboard.press("Escape");
+  await reader.waitFor({ state: "detached" });
+  await focused(page, "#page-summary-open");
+  await activate(page, "#note-body", null);
+  const [note, dock] = await Promise.all([page.locator("#note-body").boundingBox(), page.locator(".composer-dock").boundingBox()]);
+  assert.ok(note && dock && note.y + note.height <= dock.y + 1,
+    `the editor scrolls into view above the composer: ${JSON.stringify({ note, dock })}`);
+  assertStableShell(shell, await shellPositions(page));
   await assertFitsViewport(page);
 });
 
@@ -959,6 +979,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }
       );
       assert.ok(nav && card && brand);
       assert.equal(card.x, brand.x, "header and page share the same inset");
+      assert.ok(Math.abs(card.x + card.width - form.x - form.width) <= 1, "the scrollbar gutter fits inside the end inset");
       assert.ok(card.y - (nav.y + nav.height) <= 12, "the page card starts directly below the navigation");
       assert.equal(await page.locator("#task-options").isVisible(), false);
       assert.equal(await page.locator("#panel-activity").isVisible(), false);
@@ -987,15 +1008,25 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }
         };
         chrome.tabs.onUpdated.fire(fixture.tab.id, { url: fixture.tab.url }, fixture.tab);
       });
-      const openSummary = page.locator("#page-actions").getByRole("button", { name: /Summarized.*Open saved summary/ });
+      const openSummary = page.locator("#page-actions").getByRole("button", { name: "Read summary" });
       await openSummary.waitFor();
-      const [title, action] = await Promise.all([page.locator("#page-title").boundingBox(), openSummary.boundingBox()]);
-      assert.ok(title && action && title.y + title.height <= action.y, "summary actions have their own row below the title");
       await page.locator("#page-summary-text").filter({ hasText: /approved a phased release/ }).waitFor();
       await page.locator("#artifact-measures-short").filter({ hasText: "4m focused · 2 opens" }).waitFor();
+      const [title, overview, metadata, action, note] = await Promise.all([
+        page.locator("#page-title").boundingBox(), page.locator("#page-summary-text").boundingBox(),
+        page.locator(".page-metadata").boundingBox(), openSummary.boundingBox(), page.locator("#note-body").boundingBox(),
+      ]);
+      assert.ok(title && overview && metadata && action && note);
+      assert.ok(title.y + title.height <= overview.y && overview.y + overview.height <= metadata.y
+        && metadata.y + metadata.height <= action.y, "the title, overview and metadata precede the action row");
+      assert.ok(note.y > action.y + action.height && note.height >= 112, "the writing surface follows the card");
       assert.equal(await page.locator("#page-area").getByText("Release planning", { exact: true }).isVisible(), true);
-      assert.equal(await page.locator("#page-area").getByText("https://work.example/report", { exact: true }).count(), 0);
-      assert.deepEqual(await pageCardPositions(), cardBefore);
+      assert.equal(await page.locator("#page-source-host").textContent(), "work.example");
+      const cardWithSummary = await pageCardPositions();
+      assert.equal(cardWithSummary.cardTop, cardBefore.cardTop);
+      assert.ok(cardWithSummary.cardHeight > cardBefore.cardHeight && cardWithSummary.noteTop > cardBefore.noteTop,
+        "the card makes room for saved content and collapses when none is present");
+      assertStableShell(before, await shellPositions(page));
       await assertFitsViewport(page);
       await audit(t, page, `panel/page-card/${viewport.width}/${colorScheme}`);
       await page.evaluate(() => {
@@ -1005,7 +1036,6 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }
       });
       await page.locator("#artifact-status").filter({ hasText: "Page details unavailable" }).waitFor();
       assert.equal(await page.locator("#page-summary-text").isVisible(), true);
-      assert.deepEqual(await pageCardPositions(), cardBefore);
       await page.evaluate(() => {
         fixture.artifactError = false;
         fixture.tab.url = "chrome://settings";
@@ -1014,7 +1044,8 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }
       });
       await page.locator("#page-unusable").waitFor();
       assert.equal(await page.locator("#page-summary-open").isVisible(), false);
-      assert.deepEqual(await pageCardPositions(), cardBefore);
+      assert.equal(await page.locator("#page-actions").isVisible(), false);
+      assert.equal(await page.locator("#page-note").isVisible(), false);
       await page.evaluate(() => {
         fixture.tab.url = "https://work.example/plain";
         fixture.artifact = fixture.summary = null;

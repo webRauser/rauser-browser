@@ -1299,12 +1299,11 @@ The page card explains whether the current page matches the site's rules, and Ac
 “N pending” takes precedence in amber when capture delivery is stuck.
 Build identifiers live under Activity → Build information.
 
-The fixed-height page card gives the title the full row beside its type glyph and groups the current page actions directly below.
-A saved summary adds a **Summarized** button that opens the saved summary in Brauser, the one-sentence overview, document type, category, importance, and reading coverage. Hovering over the button shows the save time.
-The overview and classification come from the saved summary event. Older entries without an overview display their saved classification. Long overviews stay within four lines and are available in full on hover and in the saved summary. If a history refresh fails, the card keeps its saved overview for the same page and home and shows the error in the same space. The card still reflects current recognition rules when the host can determine them.
+The page card shows the type glyph and source above the full-width title. Focusing the title with the keyboard reveals any text past the two-line preview. A saved overview follows the title, with document type, category, importance, activity and reading coverage below.
+The overview and classification come from the saved summary event. Older entries without an overview display their saved classification. Overviews use up to four lines, or three in narrow, short panels. The full text is available on hover and in the saved summary. If a history refresh fails, the card keeps its saved overview for the same page and home and shows the error beneath it. The card still reflects current recognition rules when the host can determine them.
 For recognized pages the card shows recorded focus time and opens when available. Saving a summary adds no activity.
-**Summarize & log** reads **Save Page** for an unrecognized page and becomes the **Summarize again** icon when a summary is saved. **Stash** and **Capture Site** share the same reserved action row.
-The note starts at the same position when switching between supported and unsupported pages and has a three-line editor that the user can resize.
+Actions follow the page content. **Read summary** opens the saved summary in Brauser and shows the save time on hover. **Summarize & log** reads **Save Page** for an unrecognized page and becomes the **Summarize again** icon when a summary is saved. **Stash** and **Capture Site** share the action row.
+The card uses the space its content needs. The separate **My note** surface follows it with a resizable editor that starts at 112 pixels. On tabs without an editable page, the note area appears when there are notes or recovery controls to show.
 Capture reviews and task feedback appear below the note. Capture status, recurring-page review, removal, and page-pattern preview live under **Site options**. Container context and mode appear in **Recorded navigation**.
 Arrived via shows attributed navigation days, and Links to and Linked from describe inspected page contents (§5.5).
 Related-page search remains unbuilt (§5.5).
@@ -1324,10 +1323,10 @@ Configuration stays in Settings; **Options** contains task page inclusion, worki
 The composer follows the active browser tab on both views.
 Options controls whether the task includes the page and where it runs.
 
-**Visual design.** The sidebar uses Brauser's light and dark palette with a shared 12-pixel inset for the header, navigation, view content and composer.
-Brauser defaults to dark mode. Use the Dark mode toggle beside the sidebar tabs or in Settings.
+**Visual design.** The sidebar uses Brauser's light and dark palette with a shared 14-pixel inset for the header, navigation, view content and composer.
+Brauser defaults to dark mode. Use the Dark mode toggle in the header or in Settings.
 The preference is saved in the browser profile and updates open sidebar, Settings, Explorer, Stash and Tasks views.
-A flat tab rail underlines the selected view, the page card has a single visible border, and the note and related-page disclosures sit directly on the view surface.
+The equal-width view tabs share a segmented control beside Document Workspace. The page card, note editor and related-page disclosures form three bordered surfaces.
 Recent starts with its filters, then the artifact list and the Worklog.
 The composer groups the task field and Run button inside one outline, with Options, Tasks and Activity in a quiet utility row.
 Capture and Activity states pair color with text, and popovers and the summary reader use the strongest lift.
@@ -1512,9 +1511,9 @@ Each run card shows the page title, the state with its elapsed time, the streame
 | Failed | "Failed: <reason>" | Copy (the stream, or the reason); Open in Codex or Copy resume command when available; Retry save when available; Dismiss |
 | Canceled | "Canceled" | Dismiss; Open in Codex or Copy resume command when available |
 
-**Saved summaries.** The fixed-height page card shows the saved overview, classification and reading coverage for the current web page.
+**Saved summaries.** The page card shows the saved overview, classification and reading coverage for the current web page.
 Older summaries without an overview display their classification as text.
-The **Summarized** button opens the saved summary in Brauser’s reader and shows the save time on hover.
+The **Read summary** button opens the saved summary in Brauser’s reader and shows the save time on hover.
 These details come from the saved event projected by `get_artifact` (§6.2) and clear as soon as the panel follows another page.
 A recognized artifact with only summary history still reports “No activity measured yet”.
 
