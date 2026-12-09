@@ -7,6 +7,217 @@ const FIRST = "00000000-0000-4000-8000-000000000001";
 const SECOND = "00000000-0000-4000-8000-000000000002";
 const hit = (id, kind, title) => ({ id, kind, title, path: title + ".md", snippet: "A matching passage." });
 
+const GATE_VIEW = "relay gate";
+const WITNESS_VIEW = "witness review";
+const NOTE = {
+  id: "10000000-0000-4000-8000-000000000001", kind: "knowledge", title: "Daylight relay signed rollout gate",
+  body: "**Approve a supervised pilot for 12 stations.**", source_url: null,
+};
+const SUMMARY = {
+  id: "10000000-0000-4000-8000-000000000002", kind: "summary", title: "Daylight relay completed witness review",
+  body: "**Zero missed replies across three observed runs.**", source_url: "https://records.example.test/witness-review",
+};
+const AGENDA = {
+  id: "10000000-0000-4000-8000-000000000003", kind: "summary", title: "Daylight relay archived witness agenda",
+  body: "**Planned coverage for the archived run.**", source_url: "https://records.example.test/archived-agenda",
+};
+const ARCHIVE = {
+  id: "10000000-0000-4000-8000-000000000004", kind: "summary", title: "Daylight relay prior witness record",
+  body: "**Two earlier observations.**", source_url: "https://records.example.test/prior-review",
+};
+const PROVIDER = {
+  type: "knowledge_search_status", revision: "provider-active", url: "https://knowledge.example.test/search",
+};
+const VIEW_REQUESTS = ["get_knowledge_search", "search_document_workspace", "search_knowledge_base"];
+const SHORTLIST_FIELDS = {
+  keep_workspace_document: ["keep_token", "profile_key"],
+  list_workspace_shortlist: ["profile_key"],
+  open_workspace_shortlist_item: ["id", "profile_key"],
+  remove_workspace_shortlist_item: ["id", "profile_key"],
+};
+
+// A new page gets a fresh mock Chrome and new ports. Only its profile's
+// local storage survives tab closure, through the disposable browser context.
+function bindShortlistStorage({ views, blockViewReads }) {
+  const key = "fixture-shortlist-chrome-local";
+  const load = () => JSON.parse(localStorage.getItem(key) ?? "{}");
+  if (views) localStorage.setItem(key, JSON.stringify({ ...load(), ...views }));
+  fixture.viewReads = 0;
+  fixture.blockViewReads = blockViewReads;
+  fixture.accessLevels = [];
+  const original = chrome.storage.local;
+  chrome.storage.local = {
+    ...original,
+    async setAccessLevel({ accessLevel }) { fixture.accessLevels.push(accessLevel); },
+    async get(keys) {
+      const entries = load();
+      if (keys === null || keys === undefined) {
+        fixture.viewReads++;
+        if (fixture.blockViewReads) throw new Error("Saved View storage is unavailable in this fixture.");
+        return entries;
+      }
+      return Object.fromEntries((Array.isArray(keys) ? keys : [keys])
+        .filter((name) => Object.hasOwn(entries, name)).map((name) => [name, entries[name]]));
+    },
+    async set(items) {
+      localStorage.setItem(key, JSON.stringify({ ...load(), ...items }));
+      await original.set(items);
+    },
+  };
+}
+
+async function shortlistContext(t, browser, width = 1120) {
+  const context = await browser.newContext({ viewport: { width, height: 800 }, serviceWorkers: "block" });
+  await routeFixturePages(t, context);
+  return context;
+}
+
+async function shortlistPage(t, context, host, fragment, { seed = false, blockViewReads = false } = {}) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  t.after(() => assert.deepEqual(errors, []));
+  const calls = [];
+  // The page-local port index and tab-scoped proof map let the synthetic host
+  // confirm that Keep uses the same connection that issued the preview proof.
+  const proofs = new Map();
+  await page.exposeFunction("fixtureNativeRequest", async (request, port) => {
+    assert.equal(request.protocol_version, 8);
+    const { type, request_id, protocol_version, ...fields } = request;
+    if (SHORTLIST_FIELDS[type]) assert.deepEqual(Object.keys(fields).sort(), SHORTLIST_FIELDS[type]);
+    const call = { request, port };
+    calls.push(call);
+    call.response = await host.request(request, port, proofs);
+    return { ...call.response, protocol_version, request_id };
+  });
+  const setup = { state: "configured", runs: [], pageName: "workspace", pageUrl: PAGE_URL, bridge: true };
+  const views = seed ? { ["document-view:" + FIRST]: GATE_VIEW, ["document-view:" + SECOND]: WITNESS_VIEW } : null;
+  await page.addInitScript({
+    content: "(" + installChrome.toString() + ")(" + JSON.stringify(setup) + ");(" + bindShortlistStorage.toString() +
+      ")(" + JSON.stringify({ views, blockViewReads }) + ");",
+  });
+  await page.goto(ORIGIN + "/document-workspace.html#" + fragment);
+  return { page, calls };
+}
+
+function viewDocument(scanId, id) {
+  if (scanId === FIRST && id === 0) return NOTE;
+  if (scanId === SECOND && id === 0) return SUMMARY;
+  if (scanId === SECOND && id === 1) return NOTE;
+  assert.fail("Unexpected search preview " + scanId + "/" + id);
+}
+
+function viewBatch(query, items, complete = true) {
+  assert.ok([GATE_VIEW, WITNESS_VIEW].includes(query));
+  return {
+    type: "document_workspace_batch", scan_id: query === GATE_VIEW ? FIRST : SECOND,
+    complete, checked: items.length, skipped: 0, limited: false,
+    knowledge_unavailable: false, summaries_unavailable: false, items,
+  };
+}
+
+function shortlistHost({ seed = [], provider = false, intercept } = {}) {
+  const profiles = new Map();
+  const states = new Map();
+  const entry = (item) => {
+    const state = states.get(item.id) ?? "ready";
+    return state === "ready" ? { id: item.id, state, title: item.title, kind: item.kind } : { id: item.id, state };
+  };
+  async function request(message, port, proofs) {
+    const override = intercept?.(message);
+    if (override) return override;
+    if (message.type === "get_knowledge_search") {
+      return provider ? PROVIDER : { type: "knowledge_search_status", revision: "missing", url: null };
+    }
+    if (message.type === "search_document_workspace") {
+      assert.equal(message.scan_id, null);
+      return message.query === GATE_VIEW
+        ? viewBatch(message.query, [hit(0, "knowledge", NOTE.title)])
+        : viewBatch(message.query, [hit(0, "summary", SUMMARY.title), hit(1, "knowledge", NOTE.title)]);
+    }
+    if (message.type === "read_workspace_document") {
+      const { shortlist_profile_key: profile } = message;
+      const item = viewDocument(message.scan_id, message.id);
+      const response = { type: "workspace_document", body: item.body, source_url: item.source_url, truncated: false };
+      if (profile === undefined) return response;
+      assert.match(profile, /^[0-9a-f]{64}$/);
+      const proof = crypto.randomUUID();
+      proofs.set(proof, { profile, port, item });
+      return { ...response, keep_token: proof };
+    }
+    const { profile_key: profile } = message;
+    assert.match(profile, /^[0-9a-f]{64}$/);
+    if (!profiles.has(profile)) profiles.set(profile, new Map(seed.map((item) => [item.id, item])));
+    const kept = profiles.get(profile);
+    switch (message.type) {
+      case "keep_workspace_document": {
+        const proof = proofs.get(message.keep_token);
+        assert.equal(proof?.profile, profile);
+        assert.equal(proof?.port, port);
+        if (!kept.has(proof.item.id)) profiles.set(profile, new Map([[proof.item.id, proof.item], ...kept]));
+        return { type: "workspace_document_kept", id: proof.item.id };
+      }
+      case "list_workspace_shortlist":
+        return { type: "workspace_shortlist", items: [...kept.values()].map(entry) };
+      case "open_workspace_shortlist_item": {
+        const item = kept.get(message.id);
+        const current = item ? entry(item) : { id: message.id, state: "unavailable" };
+        return {
+          type: "workspace_shortlist_document", entry: current, body: current.state === "ready" ? item.body : null,
+          source_url: current.state === "ready" ? item.source_url : null, truncated: false,
+        };
+      }
+      case "remove_workspace_shortlist_item":
+        kept.delete(message.id);
+        return { type: "workspace_shortlist_removed", id: message.id };
+      default:
+        assert.fail("Unexpected Shortlist fixture request " + message.type);
+    }
+  }
+  return { request, states };
+}
+
+const shortlistOpener = (page) => page.getByRole("button", { name: "Shortlist", exact: true });
+const shortlistHeading = (page) => page.getByRole("heading", { name: "Shortlist", exact: true });
+const shortlistOpen = (page, item) => page.getByRole("button", { name: "Open " + item.title, exact: true });
+const backToShortlist = (page) => page.getByRole("button", { name: "Back to Shortlist", exact: true });
+const backToView = (page) => page.getByRole("button", { name: "Back to View", exact: true });
+const viewRow = (page, item) => page.locator("#workspace").getByRole("button").filter({ hasText: item.title });
+
+async function focusOn(locator) {
+  await locator.and(locator.page().locator(":focus")).waitFor();
+}
+
+async function waitForReply(page, type, count = 1) {
+  await page.waitForFunction(({ type, count }) => fixture.requests.filter((request) =>
+    request.type === type && fixture.replies.includes(request.request_id)).length >= count, { type, count });
+}
+
+async function readFact(page, item) {
+  await page.locator("#preview-document").getByText(item.body.replaceAll("**", ""), { exact: true }).waitFor();
+  const source = page.getByRole("link", { name: "Open source" });
+  if (item.source_url) assert.equal(await source.getAttribute("href"), item.source_url);
+  else assert.equal(await source.count(), 0);
+}
+
+function viewRequestTypes(calls) {
+  return calls.map(({ request }) => request.type).filter((type) => VIEW_REQUESTS.includes(type));
+}
+
+function holdReply() {
+  const observed = Promise.withResolvers();
+  const released = Promise.withResolvers();
+  return {
+    observed: observed.promise,
+    release: released.resolve,
+    hold(request, reply) {
+      observed.resolve(request);
+      return released.promise.then(() => reply);
+    },
+  };
+}
+
 test("saved Views open from the sidebar and stream both sources", async (t) => {
   const browser = await a11yBrowser(t);
   if (!browser) return;
@@ -263,4 +474,236 @@ test("Settings connects a URL and Workspace uses it independently of saved summa
   await region.getByRole("button", { name: "Use local folder" }).click();
   await region.getByText("Search uses the local knowledge base by default.").waitFor();
   assert.equal(await settings.evaluate(() => fixture.knowledgeSearch.url), null);
+});
+
+test("Shortlist keeps two sources from different Views and reopens them after tab closure", async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const host = shortlistHost();
+  const { page, calls } = await shortlistPage(t, context, host, FIRST, { seed: true });
+  await viewRow(page, NOTE).click();
+  await readFact(page, NOTE);
+  const keep = page.getByRole("button", { name: "Keep", exact: true });
+  await keep.click();
+  await waitForReply(page, "keep_workspace_document");
+
+  await page.getByLabel("Saved View").selectOption({ label: WITNESS_VIEW });
+  await viewRow(page, SUMMARY).waitFor();
+  await viewRow(page, NOTE).click();
+  await readFact(page, NOTE);
+  await keep.click();
+  await waitForReply(page, "keep_workspace_document", 2);
+  await viewRow(page, SUMMARY).click();
+  await readFact(page, SUMMARY);
+  await keep.click();
+  await waitForReply(page, "keep_workspace_document", 3);
+  const keeps = calls.filter(({ request }) => request.type === "keep_workspace_document");
+  assert.deepEqual(keeps.map(({ response }) => response.id), [NOTE.id, NOTE.id, SUMMARY.id]);
+  const profile = keeps[0].request.profile_key;
+  assert.deepEqual(keeps.map(({ request }) => request.profile_key), [profile, profile, profile]);
+  const reads = calls.filter(({ request }) => request.type === "read_workspace_document");
+  assert.deepEqual(reads.map(({ request }) => [request.scan_id, request.id]), [[FIRST, 0], [SECOND, 1], [SECOND, 0]]);
+  const expectedSearch = ["get_knowledge_search", "search_document_workspace", "get_knowledge_search", "search_document_workspace"];
+  assert.deepEqual(viewRequestTypes(calls), expectedSearch);
+
+  await shortlistOpener(page).click();
+  await shortlistOpen(page, NOTE).waitFor();
+  assert.equal(await shortlistOpen(page, NOTE).count(), 1);
+  await shortlistOpen(page, SUMMARY).waitFor();
+  for (const item of [NOTE, SUMMARY]) {
+    await shortlistOpen(page, item).click();
+    await readFact(page, item);
+    assert.equal(await keep.count(), 0);
+    await backToShortlist(page).click();
+  }
+  assert.deepEqual(viewRequestTypes(calls), expectedSearch);
+  await backToView(page).click();
+  await viewRow(page, SUMMARY).waitFor();
+  assert.equal(await page.getByLabel("Saved View").inputValue(), SECOND);
+  assert.deepEqual(viewRequestTypes(calls), expectedSearch);
+  await page.close();
+  assert.equal(page.isClosed(), true);
+
+  const reopened = await shortlistPage(t, context, host, "shortlist", { blockViewReads: true });
+  for (const item of [NOTE, SUMMARY]) {
+    await shortlistOpen(reopened.page, item).click();
+    await readFact(reopened.page, item);
+    await backToShortlist(reopened.page).click();
+  }
+  assert.deepEqual(reopened.calls.filter(({ request }) => request.type === "open_workspace_shortlist_item")
+    .map(({ request }) => [request.profile_key, request.id]), [[profile, NOTE.id], [profile, SUMMARY.id]]);
+  assert.equal(reopened.calls.find(({ request }) => request.type === "list_workspace_shortlist").request.profile_key, profile);
+  assert.ok(reopened.calls.every(({ request }) =>
+    ["list_workspace_shortlist", "open_workspace_shortlist_item"].includes(request.type)));
+  assert.equal(await reopened.page.evaluate(() => fixture.viewReads), 0);
+  assert.deepEqual(await reopened.page.evaluate(() => [...new Set(fixture.accessLevels)]), ["TRUSTED_CONTEXTS"]);
+  await audit(t, reopened.page, "document-workspace/shortlist/dark");
+  await reopened.page.locator("[data-theme-toggle]").click();
+  await audit(t, reopened.page, "document-workspace/shortlist/light");
+
+  const otherContext = await shortlistContext(t, browser);
+  const other = await shortlistPage(t, otherContext, host, "shortlist", { blockViewReads: true });
+  await waitForReply(other.page, "list_workspace_shortlist");
+  assert.notEqual(other.calls[0].request.profile_key, profile);
+  assert.deepEqual(other.calls[0].response.items, []);
+  assert.equal(await shortlistOpen(other.page, NOTE).count(), 0);
+  assert.equal(await shortlistOpen(other.page, SUMMARY).count(), 0);
+  assert.equal(await other.page.evaluate(() => fixture.viewReads), 0);
+});
+
+test("Shortlist cold opening redacts changed and missing entries and supports keyboard removal", async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser, 480);
+  let apiActive = true;
+  const host = shortlistHost({
+    seed: [AGENDA, ARCHIVE, SUMMARY], provider: true,
+    intercept(request) {
+      if (request.type === "get_knowledge_search" && !apiActive) {
+        return { type: "knowledge_search_status", revision: "missing", url: null };
+      }
+    },
+  });
+  const { page, calls } = await shortlistPage(t, context, host, "shortlist", { seed: true, blockViewReads: true });
+  await shortlistOpen(page, SUMMARY).waitFor();
+  await focusOn(shortlistHeading(page));
+  await activate(page, shortlistOpen(page, SUMMARY));
+  await readFact(page, SUMMARY);
+  await focusOn(page.locator("#preview-heading"));
+  await backToShortlist(page).click();
+  await focusOn(shortlistOpen(page, SUMMARY));
+
+  for (const [item, state, label] of [[AGENDA, "changed", "Document changed"], [ARCHIVE, "unavailable", "Unavailable document"]]) {
+    host.states.set(item.id, state);
+    await shortlistOpen(page, item).click();
+    await page.getByText(label, { exact: true }).first().waitFor();
+    const staleTitle = await page.evaluate((title) => {
+      return document.body.textContent.includes(title) || [...document.querySelectorAll("[aria-label], [title]")]
+        .some((node) => [node.getAttribute("aria-label"), node.getAttribute("title")].some((value) => value?.includes(title)));
+    }, item.title);
+    assert.equal(staleTitle, false);
+    assert.equal(await page.locator("#preview-document").textContent(), "");
+    assert.equal(await page.locator("#preview-source").getAttribute("href"), null);
+  }
+  const remove = (name) => page.getByRole("listitem").filter({ hasText: name }).getByRole("button", { name: /^Remove/ });
+  await activate(page, remove("Unavailable document"), "Space");
+  await focusOn(shortlistOpen(page, SUMMARY));
+  await activate(page, remove(SUMMARY.title));
+  await focusOn(remove("Document changed"));
+  await page.keyboard.press("Enter");
+  await focusOn(shortlistHeading(page));
+  assert.deepEqual(calls.filter(({ request }) => request.type === "remove_workspace_shortlist_item")
+    .map(({ request }) => request.id), [ARCHIVE.id, SUMMARY.id, AGENDA.id]);
+  assert.ok(calls.every(({ request }) => [
+    "list_workspace_shortlist", "open_workspace_shortlist_item", "remove_workspace_shortlist_item",
+  ].includes(request.type)));
+  assert.equal(await page.evaluate(() => fixture.viewReads), 0);
+
+  // Back from a direct URL opens the chooser. Normal search reads the summary
+  // again independently of any Shortlist reference.
+  apiActive = false;
+  await page.evaluate(() => { fixture.blockViewReads = false; });
+  await activate(page, page.getByRole("button", { name: "Back to Views", exact: true }));
+  await focusOn(shortlistOpener(page));
+  assert.equal(await page.getByLabel("Saved View").inputValue(), "");
+  await page.getByLabel("Saved View").selectOption({ label: WITNESS_VIEW });
+  await viewRow(page, SUMMARY).click();
+  await readFact(page, SUMMARY);
+});
+
+test("Shortlist parks an active View and discards late readers across panes", { timeout: 35_000 }, async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const viewRead = holdReply();
+  const shortlistRead = holdReply();
+  const continuation = holdReply();
+  const provider = holdReply();
+  const host = shortlistHost({
+    seed: [SUMMARY, AGENDA], provider: true,
+    intercept(request) {
+      if (request.type === "search_knowledge_base") {
+        assert.equal(request.expected_revision, PROVIDER.revision);
+        assert.equal(request.query, WITNESS_VIEW);
+        return provider.hold(request, { type: "knowledge_search_results", limited: false, items: [
+          { title: "Provider witness match", snippet: "A search excerpt.", url: "https://records.example.test/witness" },
+        ] });
+      }
+      if (request.type === "search_document_workspace") {
+        assert.equal(request.summaries_only, true);
+        assert.equal(request.query, WITNESS_VIEW);
+        if (request.scan_id === null) return viewBatch(request.query, [hit(0, "summary", SUMMARY.title)], false);
+        assert.equal(request.scan_id, SECOND);
+        return continuation.hold(request, { ...viewBatch(request.query, [hit(1, "summary", AGENDA.title)]), checked: 2 });
+      }
+      if (request.type === "read_workspace_document") {
+        return viewRead.hold(request, { type: "workspace_document", body: "Late View evidence.", source_url: null, truncated: false });
+      }
+      if (request.type === "open_workspace_shortlist_item" && request.id === SUMMARY.id) {
+        return shortlistRead.hold(request, {
+          type: "workspace_shortlist_document", entry: { id: SUMMARY.id, state: "ready", title: SUMMARY.title, kind: SUMMARY.kind },
+          body: "Late Shortlist evidence.", source_url: SUMMARY.source_url, truncated: false,
+        });
+      }
+    },
+  });
+  const { page, calls } = await shortlistPage(t, context, host, SECOND, { seed: true });
+  await viewRow(page, SUMMARY).click();
+  await Promise.all([viewRead.observed, continuation.observed, provider.observed]);
+  await shortlistOpener(page).click();
+  await shortlistOpen(page, SUMMARY).click();
+  await shortlistRead.observed;
+  await backToShortlist(page).click();
+  await shortlistOpen(page, AGENDA).click();
+  await readFact(page, AGENDA);
+  for (const held of [viewRead, shortlistRead, continuation, provider]) held.release();
+  await Promise.all([
+    waitForReply(page, "read_workspace_document"),
+    waitForReply(page, "open_workspace_shortlist_item", 2),
+    waitForReply(page, "search_document_workspace", 2),
+    waitForReply(page, "search_knowledge_base"),
+  ]);
+  await readFact(page, AGENDA);
+  assert.equal(await page.locator("#preview-heading").textContent(), AGENDA.title);
+  assert.doesNotMatch(await page.locator("#preview-document").textContent(), /Late (View|Shortlist) evidence/);
+  assert.equal(await page.getByRole("button", { name: /Provider witness match/ }).count(), 0);
+  await backToShortlist(page).click();
+  await backToView(page).click();
+  await viewRow(page, AGENDA).waitFor();
+  await page.getByRole("button", { name: /Provider witness match/ }).waitFor();
+  assert.equal(await page.locator("#preview-document").isVisible(), false);
+  assert.deepEqual(viewRequestTypes(calls).sort(), [
+    "get_knowledge_search", "search_document_workspace", "search_document_workspace", "search_knowledge_base",
+  ]);
+  assert.deepEqual(calls.filter(({ request }) => request.type === "search_document_workspace")
+    .map(({ request }) => request.scan_id), [null, SECOND]);
+});
+
+test("Shortlist falls back to a normal preview when the host rejects the optional proof request", async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const host = shortlistHost({
+    intercept(request) {
+      if (request.type !== "read_workspace_document") return;
+      if ("shortlist_profile_key" in request) {
+        return { type: "error", code: "invalid_request", message: "invalid or unsupported request JSON" };
+      }
+      return { type: "workspace_document", body: NOTE.body, source_url: null, truncated: false };
+    },
+  });
+  const { page, calls } = await shortlistPage(t, context, host, FIRST, { seed: true });
+  await viewRow(page, NOTE).click();
+  await readFact(page, NOTE);
+  const reads = calls.filter(({ request }) => request.type === "read_workspace_document").map(({ request }) => request);
+  assert.equal(reads.length, 2);
+  assert.match(reads[0].shortlist_profile_key, /^[0-9a-f]{64}$/);
+  assert.equal("shortlist_profile_key" in reads[1], false);
+  assert.deepEqual(reads.map(({ scan_id, id }) => [scan_id, id]), [[FIRST, 0], [FIRST, 0]]);
+  assert.equal(await page.getByRole("button", { name: "Keep", exact: true }).count(), 0);
 });

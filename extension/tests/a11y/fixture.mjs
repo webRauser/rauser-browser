@@ -73,7 +73,7 @@ export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Wor
   };
   const configured = state !== "setup";
   const fixture = window.fixture = {
-    state, runs, requests: [], actions: [], copied: [], ports: [], revision: "1",
+    state, runs, requests: [], replies: [], actions: [], copied: [], ports: [], revision: "1",
     tab: { id: 1, incognito: false, url: pageUrl, title: pageTitle },
     adapterIssue: state === "adapter-repair" ? "unsupported adapter format 2" : null,
     listError: state === "error", getRunReads: 0, explorerItems, outboundLinks, summary, artifact: null,
@@ -304,12 +304,16 @@ export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Wor
       getContexts: async () => [],
       openOptionsPage: async () => { fixture.actions.push("settings"); },
       connectNative() {
+        const portIndex = fixture.ports.length;
         const port = { onMessage: event(), onDisconnect: event(), disconnect() {} };
         port.postMessage = (request) => {
           fixture.requests.push(structuredClone(request));
           if (bridge) {
-            void window.fixtureNativeRequest(request).then(
-              (response) => port.onMessage.fire(response),
+            void window.fixtureNativeRequest(request, portIndex).then(
+              (response) => {
+                port.onMessage.fire(response);
+                fixture.replies.push(response.request_id);
+              },
               (error) => {
                 chrome.runtime.lastError = { message: error.message };
                 port.onDisconnect.fire();
