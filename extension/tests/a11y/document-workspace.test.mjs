@@ -204,6 +204,6 @@ test("Settings connects a URL and Workspace uses it independently of saved summa
   assert.equal(providerRequests, 2);
 
   await region.getByRole("button", { name: "Use local folder" }).click();
-  await region.getByText("Searching the local knowledge-base folder.").waitFor();
+  await region.getByText("Search uses the local knowledge base by default.").waitFor();
   assert.equal(await settings.evaluate(() => fixture.knowledgeSearch.url), null);
 });

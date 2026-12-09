@@ -84,13 +84,44 @@ let hostVersion: string | null = null;
 const launchFragment = location.hash;
 let consumedHandoff: string | null = null;
 
-const settingsSections = ["capture", "folders", "ai", "tasks", "diagnostics"] as const;
+const settingsSections = ["getting-started", "capture", "folders", "ai", "tasks", "diagnostics"] as const;
 type SettingsSection = typeof settingsSections[number];
+let defaultSettingsSection: SettingsSection = "capture";
 const settingsFeedback = new Map<SettingsSection | "all", { message: string; warning: boolean }>();
+const setupDisclosures = [
+  { toggle: element("toggle-agent-setup"), controls: element("agent-setup-controls"), open: false },
+  { toggle: element("toggle-search-setup"), controls: element("knowledge-search-form"), open: false },
+];
+let setupCardsInline = false;
 
 function currentSettingsSection(): SettingsSection {
+  if (!location.hash) return defaultSettingsSection;
   if (location.hash === "#knowledge-base-search") return "folders";
   return settingsSections.find((section) => location.hash === `#${section}`) ?? "capture";
+}
+
+/** The three cards share their live controls with the pages that manage them. */
+function placeSetupControls(inline: boolean): void {
+  if (setupCardsInline === inline) return;
+  setupCardsInline = inline;
+  const home = element("home-folder-setting");
+  const agent = element("agent-setup");
+  const search = element("knowledge-base-search");
+  if (inline) {
+    element("getting-started-home-slot").append(home);
+    element("getting-started-optional").append(agent, search);
+  } else {
+    element("settings-home-slot").append(home);
+    element("settings-agent-slot").append(agent);
+    element("settings-folders").append(search);
+  }
+  for (const { toggle, controls, open } of setupDisclosures) {
+    toggle.hidden = !inline;
+    controls.hidden = inline && !open;
+  }
+  element("detect-harnesses").classList.toggle("secondary", inline);
+  element("test-harness").classList.toggle("secondary", inline);
+  element("knowledge-search-connect").classList.toggle("secondary", inline);
 }
 
 function normalizeConsumedHandoff(): void {
@@ -104,6 +135,7 @@ function showSettingsSection(moveFocus = false): void {
   // Unrecognized fragments, including the panel's one-time review links,
   // land with the capture controls. Their payload is handled after load.
   const selected = currentSettingsSection();
+  placeSetupControls(selected === "getting-started");
   for (const section of settingsSections) {
     const current = section === selected;
     element(`settings-${section}`).hidden = !current;
@@ -129,6 +161,13 @@ function showSettingsSection(moveFocus = false): void {
 
 showSettingsSection();
 window.addEventListener("hashchange", () => showSettingsSection(true));
+for (const disclosure of setupDisclosures) {
+  disclosure.toggle.addEventListener("click", () => {
+    disclosure.open = !disclosure.open;
+    disclosure.toggle.setAttribute("aria-expanded", String(disclosure.open));
+    disclosure.controls.hidden = !disclosure.open;
+  });
+}
 element("settings-skip").addEventListener("click", (event) => {
   event.preventDefault();
   element("settings-content").focus();
@@ -147,6 +186,7 @@ let taskFoldersRevision: string | null = null;
 let folderListSeq = 0;
 const chooseFolderButton = element<HTMLButtonElement>("choose-folder");
 const chooseCaptureFolderButton = element<HTMLButtonElement>("choose-capture-folder");
+const continueToCapture = element<HTMLButtonElement>("continue-to-capture");
 const focusSiteAddressButton = element<HTMLButtonElement>("focus-site-address");
 const goToRuleRepairButton = element<HTMLButtonElement>("go-to-rule-repair");
 const captureState = element<HTMLHeadingElement>("capture-state");
@@ -278,7 +318,8 @@ session.host.onHostExit(() => {
   const { section } = picker;
   picker = null;
   renderConfig();
-  show(section, "The native host restarted, so the folder selection was lost. Choose the folder again.", true);
+  const report = section === "capture" ? showCapture : showHomeFolder;
+  report("The native host restarted, so the folder selection was lost. Choose the folder again.", true);
 });
 
 harnessWarning.textContent = SETUP_WARNING;
@@ -286,10 +327,13 @@ harnessWarning.textContent = SETUP_WARNING;
 function renderFeedback(): void {
   for (const [target, section] of [[globalStatus, "all"], [status, currentSettingsSection()]] as const) {
     const feedback = settingsFeedback.get(section);
-    const text = feedback?.message ?? "";
-    if (target.textContent !== text) target.textContent = text;
-    target.classList.toggle("warning", feedback?.warning === true);
+    setFeedback(target, feedback?.message ?? "", feedback?.warning === true);
   }
+}
+
+function setFeedback(target: HTMLElement, message: string, warning: boolean): void {
+  if (target.textContent !== message) target.textContent = message;
+  target.classList.toggle("warning", warning);
 }
 
 function show(section: SettingsSection | "all", message: string, warning = false): void {
@@ -300,6 +344,18 @@ function show(section: SettingsSection | "all", message: string, warning = false
 
 function showCapture(message: string, warning = false): void {
   show("capture", message, warning);
+}
+
+function showHomeFolder(message: string, warning = false): void {
+  setFeedback(element("home-folder-status"), message, warning);
+}
+
+function showKnowledgeBaseFolder(message: string, warning = false): void {
+  setFeedback(element("knowledge-base-folder-status"), message, warning);
+}
+
+function showHarnessSetup(message: string, warning = false): void {
+  setFeedback(element("agent-setup-status"), message, warning);
 }
 
 function showAgent(message: string, warning = false): void {
@@ -388,7 +444,12 @@ function updateControls(): void {
   element("settings-connection-actions").hidden = !settingsLoadFailed && !unreadable;
   chooseFolderButton.hidden = unreadable;
   chooseFolderButton.disabled = !connected || busy || unreadable;
+  chooseFolderButton.classList.toggle("secondary", !needsFolder);
   chooseFolderButton.textContent = repairing ? "Repair home folder…" : needsFolder ? "Choose home folder…" : "Change home folder…";
+  continueToCapture.disabled = !connected || repairing || needsFolder || settingsLoadFailed;
+  element("getting-started-next").hidden = continueToCapture.disabled;
+  element("agent-setup-prerequisite").hidden = !connected || !config || repairing || !needsFolder;
+  element("toggle-agent-setup").textContent = config?.agent ? "Manage AI agent…" : "Set up AI agent…";
   chooseCaptureFolderButton.disabled = chooseFolderButton.disabled;
   chooseCaptureFolderButton.hidden = !connected || unreadable || (!needsFolder && !repairing);
   chooseCaptureFolderButton.textContent = chooseFolderButton.textContent;
@@ -1810,6 +1871,9 @@ function pickFolder(purpose: FolderPurpose) {
 
 async function chooseFolder(returnToCapture = false): Promise<void> {
   const section = returnToCapture ? "capture" : "folders";
+  const source = currentSettingsSection();
+  const report = returnToCapture ? showCapture : showHomeFolder;
+  let saved = false;
   busy = true;
   updateControls();
   try {
@@ -1823,12 +1887,13 @@ async function chooseFolder(returnToCapture = false): Promise<void> {
       ...session.config!, storage: storageFor(response.path, session.config!.storage),
     }, response.picker_token));
     picker = null;
+    saved = true;
     showConfigState();
-    show(section, returnToCapture ? "" : "Home folder saved.");
+    report(returnToCapture ? "" : "Home folder saved.");
   } catch (error) {
     // A canceled picker changed nothing. A failed save keeps the selection
     // usable: the next adapter saved on this page saves it too.
-    show(section, describe(error), true);
+    report(describe(error), true);
     if (error instanceof HostError && error.code === "conflict") {
       picker = null;
       await reloadConfig().catch(() => undefined);
@@ -1838,6 +1903,9 @@ async function chooseFolder(returnToCapture = false): Promise<void> {
     renderConfig();
     if (returnToCapture && currentSettingsSection() === "capture") {
       (chooseCaptureFolderButton.hidden ? siteOrigin : chooseCaptureFolderButton).focus();
+    } else if (!returnToCapture && currentSettingsSection() === source &&
+        (document.activeElement === document.body || document.activeElement === chooseFolderButton)) {
+      (saved && source === "getting-started" ? continueToCapture : chooseFolderButton).focus();
     }
   }
 }
@@ -1856,9 +1924,9 @@ async function chooseKnowledgeBase(): Promise<void> {
       ...session.config!,
       storage: { ...session.config!.storage!, knowledge_base_dir: response.path },
     }, null, response.picker_token));
-    show("folders", `Knowledge base folder saved. Summary agents will read ${response.path}.`);
+    showKnowledgeBaseFolder(`Knowledge base folder saved. Summary agents will read ${response.path}.`);
   } catch (error) {
-    show("folders", `Could not set the knowledge base folder: ${describe(error)}`, true);
+    showKnowledgeBaseFolder(`Could not set the knowledge base folder: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1876,9 +1944,9 @@ async function useNotesFolderAsKnowledgeBase(): Promise<void> {
       ...session.config!,
       storage: { ...session.config!.storage!, knowledge_base_dir: null },
     }, null));
-    show("folders", "Summary agents will read the home folder as the knowledge base.");
+    showKnowledgeBaseFolder("Summary agents will read the home folder as the knowledge base.");
   } catch (error) {
-    show("folders", `Could not change the knowledge base folder: ${describe(error)}`, true);
+    showKnowledgeBaseFolder(`Could not change the knowledge base folder: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -1975,18 +2043,18 @@ async function detectHarnesses(): Promise<void> {
     const ready = current ?? harnesses.find(usable);
     selectedHarnessId = ready?.harness ?? null;
     if (ready) {
-      showAgent(session.config?.storage
+      showHarnessSetup(session.config?.storage
         ? `Found ${harnessFoundText(ready)}. Choose Test and use to run a test prompt through it.`
         : `Found ${harnessFoundText(ready)}. Choose a home folder first, then test the harness.`);
     } else {
-      showAgent(harnesses.some((found) => found.binary !== null)
+      showHarnessSetup(harnesses.some((found) => found.binary !== null)
         ? "No harness found here can be used yet; see the reasons below."
         : `No supported harness was found on the ${APP_NAME} service's PATH.`, true);
     }
   } catch (error) {
     clearHarnesses();
     noteServiceError(error);
-    showAgent(`Could not detect harnesses: ${describe(error)}`, true);
+    showHarnessSetup(`Could not detect harnesses: ${describe(error)}`, true);
   } finally {
     busy = false;
     renderConfig();
@@ -1999,12 +2067,12 @@ async function testHarness(): Promise<void> {
   const found = selectedHarness();
   if (busy || !found) return;
   if (!session.config?.storage) {
-    showAgent("Choose a home folder first.", true);
+    showHarnessSetup("Choose a home folder first.", true);
     return;
   }
   const minutes = timeoutMinutes();
   if (minutes === null) {
-    showAgent("Enter the run time limit as a whole number of minutes from 1 to 60.", true);
+    showHarnessSetup("Enter the run time limit as a whole number of minutes from 1 to 60.", true);
     return;
   }
   busy = true;
@@ -2014,10 +2082,10 @@ async function testHarness(): Promise<void> {
     serviceProblem = null;
     timeoutEdited = false;
     await reloadConfig();
-    showAgent(`${harnessName(found.harness)} is set up. ${agentStateText(session.agentStatus)}`);
+    showHarnessSetup(`${harnessName(found.harness)} is set up. ${agentStateText(session.agentStatus)}`);
   } catch (error) {
     noteServiceError(error);
-    showAgent(`The harness test did not pass: ${describe(error)}`, true);
+    showHarnessSetup(`The harness test did not pass: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -2122,9 +2190,9 @@ async function removeHarness(): Promise<void> {
   updateControls();
   try {
     await withConfigMutationLock(() => session.saveConfig({ ...session.config!, agent: null }, null));
-    showAgent("Harness removed. AI commands are off.");
+    showHarnessSetup("Harness removed. AI commands are off.");
   } catch (error) {
-    showAgent(`Could not remove the harness: ${describe(error)}`, true);
+    showHarnessSetup(`Could not remove the harness: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
   } finally {
     busy = false;
@@ -2174,6 +2242,7 @@ addTaskFolder.addEventListener("click", () => void changeTaskFolder());
 element("refresh-task-folders").addEventListener("click", () => void refreshTaskFolders());
 chooseFolderButton.addEventListener("click", () => void chooseFolder());
 chooseCaptureFolderButton.addEventListener("click", () => void chooseFolder(true));
+continueToCapture.addEventListener("click", () => { location.hash = "#capture"; });
 focusSiteAddressButton.addEventListener("click", () => siteOrigin.focus());
 goToRuleRepairButton.addEventListener("click", () => element("repair-adapters").focus());
 chooseKnowledgeBaseButton.addEventListener("click", () => void chooseKnowledgeBase());
@@ -2256,6 +2325,12 @@ void (async () => {
     void refreshKnowledgeSearch();
     try {
       await reloadConfig();
+      // Only a successful host read can identify first run. Explicit links and
+      // any section the user chose while loading keep their destination.
+      if (session.config && !session.configIssue && !session.adapterIssue && !session.config.storage) {
+        defaultSettingsSection = "getting-started";
+        if (!location.hash) showSettingsSection();
+      }
     } catch (error) {
       // The host answered, so this is a settings problem, not a missing host.
       if (session.configIssue) showConfigState();

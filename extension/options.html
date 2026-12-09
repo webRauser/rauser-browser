@@ -20,6 +20,7 @@
 
     <div class="settings-layout">
       <nav id="settings-nav" class="settings-nav" aria-label="Settings sections">
+        <a id="settings-link-getting-started" href="#getting-started">Getting Started</a>
         <a id="settings-link-capture" href="#capture" aria-current="page">Capture</a>
         <a id="settings-link-folders" href="#folders">Folders</a>
         <a id="settings-link-ai" href="#ai">AI &amp; summaries</a>
@@ -37,18 +38,37 @@
           <div id="status" class="status settings-notice" role="status"></div>
         </div>
 
+        <section id="settings-getting-started" class="settings-section" aria-labelledby="settings-getting-started-heading" hidden>
+          <div class="settings-intro">
+            <h2 id="settings-getting-started-heading" tabindex="-1">Getting Started</h2>
+            <p>Choose where {{APP_NAME}} saves your work. You can set up AI and search whenever you need them.</p>
+          </div>
+          <section id="getting-started-home" class="settings-card" aria-labelledby="home-folder-label">
+            <div id="getting-started-home-slot"></div>
+            <div id="getting-started-next" class="setting-actions" hidden>
+              <button id="continue-to-capture" type="button">Continue to Capture</button>
+            </div>
+          </section>
+          <div id="getting-started-optional" class="settings-section"></div>
+        </section>
+
         <section id="settings-folders" class="settings-section" aria-labelledby="settings-folders-heading" hidden>
           <h2 id="settings-folders-heading" tabindex="-1">Folders</h2>
 
           <section class="settings-card" aria-labelledby="storage-heading">
             <h3 id="storage-heading">Storage locations</h3>
-            <div class="setting-row">
-              <div>
-                <label for="folder-path">Home folder</label>
-                <p class="setting-help">Where {{APP_NAME}} saves notes, summaries, and captured activity.</p>
-                <output id="folder-path" class="settings-path">None selected</output>
+            <div id="settings-home-slot">
+              <div id="home-folder-setting">
+                <div class="setting-row setting-row-first">
+                  <div>
+                    <label id="home-folder-label" for="folder-path">Home folder</label>
+                    <p class="setting-help">{{APP_NAME}} saves notes, capture logs, summaries, and Stash entries here.</p>
+                    <output id="folder-path" class="settings-path">None selected</output>
+                  </div>
+                  <button id="choose-folder" type="button" disabled>Choose home folder…</button>
+                </div>
+                <p id="home-folder-status" class="settings-action-result" role="status"></p>
               </div>
-              <button id="choose-folder" type="button" disabled>Choose home folder…</button>
             </div>
             <details class="settings-disclosure">
               <summary>What {{APP_NAME}} stores here</summary>
@@ -72,12 +92,20 @@
                 <button id="kb-use-notes" type="button" class="secondary" disabled hidden>Use home folder</button>
               </div>
             </div>
+            <p id="knowledge-base-folder-status" class="settings-action-result" role="status"></p>
           </section>
 
           <section id="knowledge-base-search" class="settings-card" aria-labelledby="knowledge-search-heading" tabindex="-1">
-            <h3 id="knowledge-search-heading">Knowledge base search</h3>
-            <p class="setting-help">Connect your search API. Document Workspace sends View search phrases to this endpoint.</p>
+            <div class="setting-row setting-row-first">
+              <div>
+                <h3 id="knowledge-search-heading">Knowledge base search</h3>
+                <p class="setting-help">Connect an optional search API for Document Workspace Views.</p>
+                <p id="knowledge-search-status" role="status">Reading search settings…</p>
+              </div>
+              <button id="toggle-search-setup" type="button" class="secondary" aria-expanded="false" aria-controls="knowledge-search-form" hidden>Connect a search API…</button>
+            </div>
             <form id="knowledge-search-form">
+              <p class="setting-help">Document Workspace sends View search phrases to this URL.</p>
               <div class="field">
                 <label for="knowledge-search-url">Search API URL</label>
                 <input id="knowledge-search-url" type="url" required maxlength="2048" autocomplete="off" spellcheck="false" disabled />
@@ -91,7 +119,6 @@
               </details>
               <button id="knowledge-search-connect" type="submit" disabled>Test and connect</button>
               <button id="knowledge-search-local" type="button" class="secondary" hidden>Use local folder</button>
-              <p id="knowledge-search-status" role="status">Reading search settings…</p>
             </form>
           </section>
         </section>
@@ -237,31 +264,37 @@
         <section id="settings-ai" class="settings-section" aria-labelledby="settings-ai-heading" hidden>
           <h2 id="settings-ai-heading" tabindex="-1">AI &amp; summaries</h2>
 
-          <section class="settings-card" aria-labelledby="agent-heading">
-            <h3 id="agent-heading">AI harness</h3>
-            <p id="harness-state" role="status">Checking agent status…</p>
-            <p class="setting-help">Capture and notes work without AI. Manage the agent’s reference folder in <a href="#folders">Folders</a>.</p>
-            <p id="harness-warning">Summaries and tasks run an AI agent with full access to your files, on your normal login. A page could contain instructions aimed at the agent. Use them on pages you trust.</p>
-            <div class="setting-actions">
-              <button id="detect-harnesses" type="button" disabled>Detect harnesses</button>
-              <button id="remove-harness" type="button" class="secondary destructive" disabled hidden>Remove harness</button>
-            </div>
-            <div id="detected-harnesses" hidden>
-              <ul id="harness-list" class="plain-list offer-list settings-list"></ul>
-              <div class="field">
-                <label for="harness-timeout">Summary time limit (minutes)</label>
-                <input id="harness-timeout" class="settings-number" type="number" min="1" max="60" step="1" value="10" inputmode="numeric" />
-                <small>1–60 minutes. Tasks have a time limit of at least 30 minutes.</small>
+          <div id="settings-agent-slot">
+            <section id="agent-setup" class="settings-card" aria-labelledby="agent-heading">
+              <div class="setting-row setting-row-first">
+                <div>
+                  <h3 id="agent-heading">AI agent</h3>
+                  <p class="setting-help">Optional. Use Codex or Claude Code for summaries and tasks.</p>
+                  <p id="harness-state" role="status">Checking agent status…</p>
+                  <p id="agent-setup-prerequisite" class="setting-help" hidden>Choose a home folder before testing an agent.</p>
+                </div>
+                <button id="toggle-agent-setup" type="button" class="secondary" aria-expanded="false" aria-controls="agent-setup-controls" hidden>Set up AI agent…</button>
               </div>
-              <button id="test-harness" type="button" disabled>Test and use</button>
-            </div>
-            <details class="settings-disclosure">
-              <summary>Agent environment</summary>
-              <p class="setting-help">Set environment variables in <code>agent.env</code> for login and provider configuration. Only variable names are shown here.</p>
-              <p id="agent-env-names">Checking environment…</p>
-              <button id="reveal-agent-env" type="button" class="secondary" disabled>Reveal agent.env in Finder</button>
-            </details>
-          </section>
+              <div id="agent-setup-controls">
+                <p class="setting-help">Manage the agent’s reference folder in <a href="#folders">Folders</a>.</p>
+                <div class="setting-actions">
+                  <button id="detect-harnesses" type="button" disabled>Detect harnesses</button>
+                  <button id="remove-harness" type="button" class="secondary destructive" disabled hidden>Remove harness</button>
+                </div>
+                <div id="detected-harnesses" hidden>
+                  <ul id="harness-list" class="plain-list offer-list settings-list"></ul>
+                  <div class="field">
+                    <label for="harness-timeout">Summary time limit (minutes)</label>
+                    <input id="harness-timeout" class="settings-number" type="number" min="1" max="60" step="1" value="10" inputmode="numeric" />
+                    <small>1–60 minutes. Tasks have a time limit of at least 30 minutes.</small>
+                  </div>
+                  <p id="harness-warning">Summaries and tasks run an AI agent with full access to your files, on your normal login. A page could contain instructions aimed at the agent. Use them on pages you trust.</p>
+                  <button id="test-harness" type="button" disabled>Test and use</button>
+                </div>
+              </div>
+              <p id="agent-setup-status" class="settings-action-result" role="status"></p>
+            </section>
+          </div>
 
           <section class="settings-card" aria-labelledby="auto-summary-heading">
             <h3 id="auto-summary-heading">Automatic summaries</h3>
@@ -296,6 +329,13 @@
           <details class="settings-card settings-disclosure">
             <summary>Personal summary style</summary>
             <p class="setting-help">Create <code>SUMMARY_STYLE.md</code> in your {{APP_NAME}} home folder to guide the language, emphasis, and presentation of new summaries. Use a regular UTF-8 file of up to 8192 bytes. An unreadable or invalid file must be fixed or renamed before another summary can start.</p>
+          </details>
+
+          <details class="settings-card settings-disclosure">
+            <summary>Agent environment</summary>
+            <p class="setting-help">Set environment variables in <code>agent.env</code> for login and provider configuration. Only variable names are shown here.</p>
+            <p id="agent-env-names">Checking environment…</p>
+            <button id="reveal-agent-env" type="button" class="secondary" disabled>Reveal agent.env in Finder</button>
           </details>
         </section>
 

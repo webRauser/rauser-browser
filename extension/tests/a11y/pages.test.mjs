@@ -10,7 +10,12 @@ for (const pageName of ["panel", "options", "tasks", "explorer"]) {
     for (const colorScheme of ["light", "dark"]) {
       test(`${pageName}: ${state}, ${colorScheme}`, async (t) => {
         const page = await browserFixture(t, pageName, state, { colorScheme });
-        if (page) await audit(t, page, `${pageName}/${state}/${colorScheme}`);
+        if (!page) return;
+        if (pageName === "options") {
+          const section = state === "setup" ? "getting-started" : "capture";
+          await page.locator(`#settings-link-${section}[aria-current="page"]`).waitFor();
+        }
+        await audit(t, page, `${pageName}/${state}/${colorScheme}`);
       });
     }
   }
@@ -20,6 +25,106 @@ const settingsAdapter = {
   type: "work.item", origin: "https://work.example", match: [{ path: "/items/{id:int}" }], id: "work.item:{host}/{id}",
 };
 
+test("Getting Started saves the home folder and continues by keyboard with both options closed", async (t) => {
+  const page = await browserFixture(t, "options", "setup", { viewport: { width: 1024, height: 900 } });
+  if (!page) return;
+  await page.locator('#settings-link-getting-started[aria-current="page"]').waitFor();
+  const setup = page.locator("#settings-getting-started");
+  const cards = setup.locator(".settings-card");
+  assert.deepEqual(await cards.evaluateAll((items) => items.map(({ id }) => id)),
+    ["getting-started-home", "agent-setup", "knowledge-base-search"]);
+  const search = setup.getByRole("region", { name: "Knowledge base search" });
+  await search.getByText("Search uses the local knowledge base by default.").waitFor();
+  const searchBox = await search.boundingBox();
+  assert.ok(searchBox && searchBox.y + searchBox.height <= 900, "all three collapsed cards fit in the first view");
+  assert.equal(await setup.locator("#agent-setup-controls").isVisible(), false);
+  assert.equal(await setup.locator("#knowledge-search-form").isVisible(), false);
+  assert.equal(await setup.locator("#continue-to-capture").isVisible(), false);
+
+  await activate(page, "#choose-folder");
+  await setup.locator("#home-folder-status").filter({ hasText: "Folder selection was canceled" }).waitFor();
+  await focused(page, "#choose-folder");
+  assert.equal(await setup.locator("#continue-to-capture").isVisible(), false);
+  await page.evaluate(() => {
+    const [port] = fixture.ports;
+    const postMessage = port.postMessage;
+    port.postMessage = (request) => {
+      if (request.type !== "choose_folder") return postMessage(request);
+      fixture.requests.push(structuredClone(request));
+      queueMicrotask(() => port.onMessage.fire({
+        type: "folder_chosen", protocol_version: request.protocol_version, request_id: request.request_id,
+        path: "/fixture-home", picker_token: "fixture-home-grant",
+      }));
+    };
+  });
+  await activate(page, "#choose-folder");
+  await setup.locator("#home-folder-status").filter({ hasText: "Home folder saved" }).waitFor();
+  await setup.locator("#continue-to-capture:enabled").waitFor();
+  await focused(page, "#continue-to-capture");
+  await page.keyboard.press("Enter");
+  await page.locator('#settings-link-capture[aria-current="page"]').waitFor();
+  await focused(page, "#settings-capture-heading");
+  assert.equal(await page.evaluate(() => fixture.config.storage.root), "/fixture-home");
+  const relevant = await page.evaluate(() => fixture.requests
+    .filter(({ type }) => ["update_config", "set_up_harness", "set_knowledge_search"].includes(type))
+    .map(({ type, picker_token }) => [type, picker_token]));
+  assert.deepEqual(relevant, [["update_config", "fixture-home-grant"]]);
+  await page.goBack();
+  await setup.waitFor();
+  await focused(page, "#settings-getting-started-heading");
+});
+
+test("Getting Started shares the search form, consent, and agent fields with their Settings sections", async (t) => {
+  const page = await browserFixture(t, "options", "configured", { hash: "#getting-started" });
+  if (!page) return;
+  await activate(page, "#toggle-search-setup");
+  await page.locator("#knowledge-search-url").fill("https://knowledge.example.test/search");
+  await activate(page, page.getByText("Connection options", { exact: true }));
+  await activate(page, "#knowledge-search-post", "Space");
+  await activate(page, "#toggle-agent-setup");
+  await activate(page, "#detect-harnesses");
+  await page.locator("#test-harness:enabled").waitFor();
+  await page.locator("#harness-timeout").fill("17");
+  await activate(page, "#settings-link-ai");
+  assert.equal(await page.locator("#settings-ai #harness-timeout").inputValue(), "17");
+  assert.match(await page.locator("#settings-ai #agent-setup-status").textContent(), /^Found /);
+  await page.evaluate(() => { location.hash = "#knowledge-base-search"; });
+  await page.locator("#settings-folders #knowledge-search-form").waitFor();
+  await focused(page, "#knowledge-base-search");
+  await page.keyboard.press("Tab");
+  await focused(page, "#knowledge-search-url");
+  assert.equal(await page.locator("#knowledge-search-url").inputValue(), "https://knowledge.example.test/search");
+  assert.equal(await page.locator("#knowledge-search-post").isChecked(), true);
+  await activate(page, "#settings-link-getting-started");
+  assert.equal(await page.locator("#settings-getting-started #knowledge-search-post").isChecked(), true);
+  assert.equal(await page.locator("#settings-getting-started #harness-timeout").inputValue(), "17");
+  assert.equal(await page.locator("#knowledge-search-url").count(), 1);
+  assert.equal(await page.evaluate(() => fixture.requests.some(({ type }) =>
+    ["update_config", "set_up_harness", "set_knowledge_search"].includes(type))), false);
+});
+
+test("The first-run redirect respects a destination chosen while the host connects", async (t) => {
+  const page = await browserFixture(t, "options", "setup", { holdHello: true });
+  if (!page) return;
+  await page.waitForFunction(() => typeof fixture.releaseHello === "function");
+  await activate(page, "#settings-link-folders");
+  await page.evaluate(() => fixture.releaseHello());
+  await page.locator("#choose-folder:enabled").waitFor();
+  assert.equal(new URL(page.url()).hash, "#folders");
+  await focused(page, "#settings-folders-heading");
+  assert.equal(await page.locator("#settings-getting-started").isVisible(), false);
+});
+
+test("The search deep link opens its form on a first-run install", async (t) => {
+  const page = await browserFixture(t, "options", "setup", { hash: "#knowledge-base-search" });
+  if (!page) return;
+  await page.locator("#settings-folders #knowledge-search-url:enabled").waitFor();
+  await focused(page, "#knowledge-base-search");
+  assert.equal(new URL(page.url()).hash, "#knowledge-base-search");
+  await page.keyboard.press("Tab");
+  await focused(page, "#knowledge-search-url");
+});
+
 test("Settings sections have history, keyboard focus, and a single live draft", async (t) => {
   const page = await browserFixture(t, "options", "configured", { viewport: { width: 1024, height: 900 } });
   if (!page) return;
@@ -28,7 +133,7 @@ test("Settings sections have history, keyboard focus, and a single live draft", 
   await page.locator("#site-origin").fill("https://docs.google.com/document/d/example/edit");
   await page.locator('[data-site-bundle="true"]').waitFor();
 
-  for (const section of ["folders", "ai", "tasks", "diagnostics"]) {
+  for (const section of ["getting-started", "folders", "ai", "tasks", "diagnostics"]) {
     await activate(page, `#settings-link-${section}`);
     await nav.locator(`#settings-link-${section}[aria-current="page"]`).waitFor();
     await focused(page, `#settings-${section}-heading`);
@@ -202,7 +307,7 @@ test("Feedback leaves keyboard focus visible after scrolling in Folders", async 
   const page = await browserFixture(t, "options", "configured", { hash: "#folders", viewport: { width: 1024, height: 480 } });
   if (!page) return;
   await activate(page, "#choose-folder");
-  await page.locator("#status").filter({ hasText: "Folder selection was canceled" }).waitFor();
+  await page.locator("#home-folder-status").filter({ hasText: "Folder selection was canceled" }).waitFor();
   await page.locator("#choose-folder").focus();
   const storageDetails = page.getByText("What Brauser stores here", { exact: true });
   await storageDetails.evaluate((node) => window.scrollBy(0, node.getBoundingClientRect().top - 24));

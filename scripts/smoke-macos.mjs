@@ -1384,8 +1384,8 @@ async function run() {
     }), { timeout: 20_000 });
   }
 
-  async function settingsStatus() {
-    return onSettings((page) => page.text("#status"));
+  async function settingsStatus(selector = "#status") {
+    return onSettings((page) => page.text(selector));
   }
 
   // Set automatic summaries in the settings page and wait for the host to
@@ -1609,12 +1609,17 @@ async function run() {
       await onPanel((page) => page.click("#open-settings"));
       await waitFor(async () => requireCondition(await cdp.targetFor(settingsUrl()), "The gear did not open settings"));
       await settingsConnected();
+      await onSettings(async (page) => {
+        requireCondition(!await page.hidden("#settings-getting-started"), "First run did not open Getting Started");
+        requireCondition(await page.hidden("#agent-setup-controls") && await page.hidden("#knowledge-search-form"),
+          "Optional setup fields are already open");
+      });
     });
 
     await step("First-run folder cancellation", async () => {
-      await inSettings((page) => page.click("#choose-capture-folder"));
+      await inSettings((page) => page.click("#choose-folder"));
       await userAction("In the macOS folder picker, click Cancel.", async () => {
-        const status = await settingsStatus();
+        const status = await settingsStatus("#home-folder-status");
         if (await onSettings((page) => page.text("#folder-path")) !== "None selected") {
           throw Object.assign(new Error("A folder was chosen, but this step needs Cancel. Rerun the smoke test."), { fatal: true });
         }
@@ -1634,7 +1639,7 @@ async function run() {
     await step("Choosing a folder saves it before any adapter", async () => {
       // The clipboard is the user's; only a person choosing by hand needs it.
       if (!options.headless) await commandOutput("/bin/sh", ["-c", `printf %s ${shellQuote(notes)} | pbcopy`]);
-      await inSettings((page) => page.click("#choose-capture-folder"));
+      await inSettings((page) => page.click("#choose-folder"));
       await userAction(`In the folder picker, choose any empty folder. The suggested one's path is on the clipboard: press Cmd+Shift+G, clear the box, paste, press Return, then click Open.\n  Path: ${notes}`,
         async () => {
           const reply = await hostConfig(wrapper);
@@ -1653,11 +1658,17 @@ async function run() {
             profile: "neutral", log_dir: "logs", pages_dir: "notes", later_dir: "later",
             artifacts_dir: "artifacts", summaries_dir: "summaries",
           }), `The host saved the layout ${JSON.stringify(layout)}`);
-          const status = await onSettings((page) => page.text("#capture-state"));
-          requireCondition(status === "No capture sites yet", `Settings page says: ${status}`);
+          const status = await settingsStatus("#home-folder-status");
+          requireCondition(status === "Home folder saved.", `Settings page says: ${status}`);
         }, () => pickFolder(notes));
       console.log(`  Using home folder ${notesRoot}`);
-      // Settings shows the fixed layout and offers no folder names to edit.
+      await inSettings((page) => page.click("#continue-to-capture"));
+      await waitFor(() => onSettings(async (page) => {
+        requireCondition(!await page.hidden("#settings-capture"), "Continue did not open Capture");
+        requireCondition(await page.text("#capture-state") === "No capture sites yet", "Capture has the wrong setup state");
+      }));
+      // Folders shows the fixed layout and offers no folder names to edit.
+      await selectSettingsSection("folders");
       await onSettings(async (page) => {
         const shown = await page.text("#home-layout");
         for (const folder of ["notes/", "logs/", "artifacts/", "summaries/", "later/"]) {
@@ -1677,7 +1688,7 @@ async function run() {
       const expected = await realpath(knowledgeBase);
       let title = null;
       await inSettings(async (page) => {
-        await page.evaluate('document.getElementById("status").textContent = ""');
+        await page.evaluate('document.getElementById("knowledge-base-folder-status").textContent = ""');
         await page.click("#choose-kb");
       });
       await userAction(`In the folder picker titled "Choose ${APP_NAME} knowledge base folder", choose the suggested folder. Its path is on the clipboard: press Cmd+Shift+G, clear the box, paste, press Return, then click Open.\n  Path: ${knowledgeBase}`,
@@ -1687,7 +1698,7 @@ async function run() {
           requireCondition(saved, "The host has no knowledge base folder yet");
           requireCondition(await realpath(saved) === expected, `The host saved ${saved} as the knowledge base`);
           requireCondition(await sameFolder(reply.config.storage.root), "Choosing the knowledge base changed the home folder");
-          const status = await settingsStatus();
+          const status = await settingsStatus("#knowledge-base-folder-status");
           requireCondition(status?.startsWith("Knowledge base folder saved."), `Settings page says: ${status}`);
           const shown = await onSettings((page) => page.text("#kb-path"));
           requireCondition(shown === saved, `The settings page shows the knowledge base as ${shown}`);
@@ -2082,7 +2093,7 @@ async function run() {
     const noNewDialog = async (before) => requireCondition((await dialogLogLines()).length === before,
       "Harness setup opened a native dialog");
     const settledStatus = (prefix) => waitFor(async () => {
-      const status = await settingsStatus();
+      const status = await settingsStatus("#agent-setup-status");
       requireCondition(status?.startsWith(prefix), `Settings page says: ${status}`);
       return status;
     }, { timeout: 60_000 });
@@ -2109,7 +2120,7 @@ async function run() {
         await page.click("#detect-harnesses");
       });
       await waitFor(async () => {
-        const status = await settingsStatus();
+        const status = await settingsStatus("#agent-setup-status");
         requireCondition(status?.startsWith("Found "), `Settings page says: ${status}`);
       }, { timeout: 60_000 });
       return onlyFakeHarnesses();
