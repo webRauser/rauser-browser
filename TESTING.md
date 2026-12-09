@@ -51,6 +51,10 @@ Cover literal body matches, source grouping, stale previews, a replaced folder, 
 The built-page browser test uses a simulated native response to hold a later batch while confirming that the first results are already usable.
 No test reads the user's live folders.
 
+For an external search connection, supply synthetic OpenAPI metadata and bounded search replies through the host transport seam.
+Verify explicit POST authorization, a known result before activation, rejection of stale saves, and replay from a fresh configuration reader with a different query.
+The built-page test exercises the URL field, independent summary results while the provider is pending or offline, inert excerpts, web links, and the switch back to local search.
+
 ## Brauser Stash
 
 Use a temporary selected home and synthetic pages for Stash checks.

@@ -58,18 +58,20 @@ impl Workspace {
         if !refresh_config(config) {
             return unavailable(id);
         }
-        let roots = Roots::open(config);
+        let summaries_only = request.summaries_only.unwrap_or(false);
+        let roots = Roots::open(config, summaries_only);
         if let Some(cursor) = request.scan_id {
             if !self.0.as_ref().is_some_and(|scan| {
                 scan.id == cursor
                     && scan.resumable
                     && scan.query == query
+                    && scan.summaries_only == summaries_only
                     && scan.current(config, &roots)
             }) {
                 return stale(id);
             }
         } else {
-            self.0 = Some(Scan::new(config, &roots, query));
+            self.0 = Some(Scan::new(config, &roots, query, summaries_only));
         }
         let Some(scan) = &mut self.0 else {
             return stale(id);
@@ -80,7 +82,7 @@ impl Workspace {
         let accepted = scan.locations.len();
         let batch = scan.page(id, &roots);
         if !refresh_config(config)
-            || !scan.current(config, &Roots::open(config))
+            || !scan.current(config, &Roots::open(config, summaries_only))
             || !revision_matches(config, &scan.revision)
         {
             scan.locations.truncate(accepted);
@@ -189,8 +191,12 @@ struct Roots {
 }
 
 impl Roots {
-    fn open(config: &ConfigStore) -> Self {
-        let knowledge = Self::open_knowledge(config);
+    fn open(config: &ConfigStore, summaries_only: bool) -> Self {
+        let knowledge = if summaries_only {
+            None
+        } else {
+            Self::open_knowledge(config)
+        };
         let summaries = Self::open_summaries(config);
         let summaries_unavailable = summaries.is_err();
 
@@ -199,10 +205,12 @@ impl Roots {
         // never authorizes those paths as ordinary knowledge-base files.
         let mut knowledge_is_managed = false;
         let mut excluded = Vec::new();
-        if let (Some(kb), Some(storage)) = (
-            config.knowledge_base_dir(),
-            config.snapshot().storage.as_ref(),
-        ) {
+        if !summaries_only
+            && let (Some(kb), Some(storage)) = (
+                config.knowledge_base_dir(),
+                config.snapshot().storage.as_ref(),
+            )
+        {
             let home = Path::new(&storage.root);
             for name in [
                 SUMMARIES_DIR,
@@ -308,6 +316,7 @@ struct Scan {
     revision: String,
     identity: (Option<String>, Option<String>, bool),
     query: String,
+    summaries_only: bool,
     walks: [Walk; 2],
     next_walk: usize,
     locations: Vec<Location>,
@@ -324,7 +333,7 @@ struct Location {
 }
 
 impl Scan {
-    fn new(config: &ConfigStore, roots: &Roots, query: String) -> Self {
+    fn new(config: &ConfigStore, roots: &Roots, query: String, summaries_only: bool) -> Self {
         let mut skipped = 0;
         let walks = [Kind::Knowledge, Kind::Summary].map(|kind| {
             let mut walk = Walk {
@@ -350,6 +359,7 @@ impl Scan {
             revision: config.revision().into(),
             identity: roots.identity(),
             query,
+            summaries_only,
             walks,
             next_walk: 0,
             locations: Vec::new(),
@@ -439,7 +449,7 @@ impl Scan {
             skipped: self.skipped,
             complete: self.walks.iter().all(|walk| walk.dirs.is_empty()),
             limited: self.limited,
-            knowledge_unavailable: roots.knowledge.is_none(),
+            knowledge_unavailable: !self.summaries_only && roots.knowledge.is_none(),
             summaries_unavailable: roots.summaries_unavailable,
         }
     }

@@ -47,6 +47,10 @@ button:hover:enabled { background: var(--brauser-hover); }
   min-block-size: 42px;
   padding-block: 10px;
 }
+#workspace-provider-status {
+  min-block-size: 0;
+  padding-block: 0 10px;
+}
 .workspace {
   flex: 1;
   display: grid;

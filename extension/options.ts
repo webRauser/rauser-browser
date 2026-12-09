@@ -23,6 +23,7 @@ import { AdoptedStateControls } from "./adopted-state-settings.js";
 import { AdapterRepairControls } from "./adapter-repair-settings.js";
 import { TaskCommandSettingsControls } from "./task-command-settings.js";
 import { hostBuildText } from "./build-info.js";
+import { knowledgeSearchSettings } from "./knowledge-search-settings.js";
 import { DIAG_STORAGE_KEY, diag, diagnosticsText, initDiag } from "./diag.js";
 import {
   SETUP_WARNING,
@@ -180,6 +181,7 @@ const session = new ConfigSession(renderConfig, () => {
   picker = null;
 });
 // Assigned once the session exists; the session's first change can come first.
+const refreshKnowledgeSearch = knowledgeSearchSettings(session.host);
 let adoptedState: AdoptedStateControls | null = null;
 adoptedState = new AdoptedStateControls(session, show);
 let adapterRepair: AdapterRepairControls | null = null;
@@ -2038,6 +2040,7 @@ void (async () => {
       return;
     }
     showHostBuild(hello.host_version);
+    void refreshKnowledgeSearch();
     try {
       await reloadConfig();
       if (hello.config_issue) show(hello.config_issue, true);

@@ -95,6 +95,17 @@ export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Wor
   function reply(request) {
     switch (request.type) {
       case "hello": return { type: "hello_result", host_version: "fixture", configured, config_issue: null };
+      case "get_knowledge_search": return fixture.knowledgeSearch ?? { type: "knowledge_search_status", revision: "missing", url: null };
+      case "set_knowledge_search": {
+        if (request.expected_revision !== (fixture.knowledgeSearch?.revision ?? "missing")) {
+          return { type: "error", code: "conflict", message: "The search connection changed." };
+        }
+        if (request.url && fixture.knowledgeSearchPostRequired && !request.allow_post) {
+          return { type: "error", code: "unauthorized", message: "This endpoint documents a POST search. Select Allow POST search." };
+        }
+        fixture.knowledgeSearch = { type: "knowledge_search_status", revision: String(fixture.requests.length), url: request.url };
+        return request.url ? { ...fixture.knowledgeSearch, sample_title: "Fixture reference" } : fixture.knowledgeSearch;
+      }
       case "list_task_folders": return { type: "task_folders_listed", revision: "1", folders: taskFolders };
       case "get_config": return {
         type: "config_result", revision: fixture.revision, config: fixture.config, config_issue: null,

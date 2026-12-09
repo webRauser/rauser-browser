@@ -876,6 +876,19 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
       return true;
     case "summary_opened":
       return typeof value.relative_path === "string";
+    case "knowledge_search_status": {
+      const keys = ["type", "protocol_version", "request_id", "revision", "url"];
+      if (value.sample_title !== undefined) keys.push("sample_title");
+      return hasExactKeys(value, keys) && isBoundedString(value.revision, 64, 1) &&
+        (value.url === null || isBoundedString(value.url, 2048, 1)) &&
+        (value.sample_title === undefined || boundedScalars(value.sample_title, 240, 1));
+    }
+    case "knowledge_search_results":
+      return hasExactKeys(value, ["type", "protocol_version", "request_id", "items", "limited"]) &&
+        typeof value.limited === "boolean" && isBoundedList(value.items, 50, (hit) =>
+          isPlainObject(hit) && hasExactKeys(hit, ["title", "snippet", "url"]) &&
+          boundedScalars(hit.title, 240, 1) && boundedScalars(hit.snippet, 800) &&
+          (hit.url === null || isBoundedString(hit.url, 2048, 1)));
     case "document_workspace_batch":
       return hasExactKeys(value, ["type", "protocol_version", "request_id", "scan_id", "items", "checked", "skipped",
         "complete", "limited", "knowledge_unavailable", "summaries_unavailable"]) &&

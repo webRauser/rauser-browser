@@ -55,6 +55,27 @@
         </div>
       </section>
 
+      <section id="knowledge-base-search" aria-labelledby="knowledge-search-heading">
+        <h2 id="knowledge-search-heading">Knowledge base search</h2>
+        <p>Connect your search API. Document Workspace sends View search phrases to this endpoint.</p>
+        <form id="knowledge-search-form">
+          <div class="field">
+            <label for="knowledge-search-url">Search API URL</label>
+            <input id="knowledge-search-url" type="url" required maxlength="2048" autocomplete="off" spellcheck="false" disabled />
+          </div>
+          <details id="knowledge-search-test-details" class="field">
+            <summary>Connection options</summary>
+            <label class="check-label"><input id="knowledge-search-post" type="checkbox" disabled /> Allow POST search</label>
+            <small>Enable for an API that documents a read-only POST search.</small>
+            <label for="knowledge-search-example">Test search phrase</label>
+            <input id="knowledge-search-example" type="text" maxlength="256" autocomplete="off" spellcheck="false" disabled />
+          </details>
+          <button id="knowledge-search-connect" type="submit" disabled>Test and connect</button>
+          <button id="knowledge-search-local" type="button" class="secondary" hidden>Use local folder</button>
+          <p id="knowledge-search-status" role="status">Reading search settings…</p>
+        </form>
+      </section>
+
       <section aria-labelledby="adapters-heading">
         <h2 id="adapters-heading">Artifact adapters</h2>
         <p>Adapters decide which tickets, documents, and other work items count as artifacts. On a site with adapters, only pages one of them matches are recorded.</p>

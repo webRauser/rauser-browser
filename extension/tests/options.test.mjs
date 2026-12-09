@@ -29,7 +29,7 @@ class FakeElement {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
   }
   dispatch(type) {
-    for (const listener of this.listeners.get(type) ?? []) listener({ type });
+    for (const listener of this.listeners.get(type) ?? []) listener({ type, preventDefault() {} });
   }
   click() {
     if (!this.disabled) this.dispatch("click");
@@ -130,6 +130,10 @@ function install({
     ["harness-timeout", "input"], ["test-harness", "button"], ["remove-harness", "button"],
     ["task-folders-list", "ul"], ["task-folders-status", "p"], ["add-task-folder", "button"], ["refresh-task-folders", "button"],
     ["kb-path", "output"], ["choose-kb", "button"], ["kb-use-notes", "button"],
+    ["knowledge-search-form", "form"], ["knowledge-search-url", "input"], ["knowledge-search-example", "input"],
+    ["knowledge-search-post", "input"],
+    ["knowledge-search-test-details", "details"], ["knowledge-search-connect", "button"],
+    ["knowledge-search-local", "button"], ["knowledge-search-status", "p"],
     ["agent-env-names", "p"], ["reveal-agent-env", "button"],
     ["vocab-types", "textarea"], ["vocab-categories", "textarea"], ["save-vocabulary", "button"],
     ["auto-summary-enabled", "input"], ["auto-summary-dwell", "input"], ["save-auto-summary", "button"],
@@ -180,6 +184,8 @@ function install({
         return { type: "config_updated", revision: String(state.revision), config: state.config };
       case "get_agent_env":
         return { type: "agent_env_listed", names: [], problem: null };
+      case "get_knowledge_search":
+        return { type: "knowledge_search_status", revision: "missing", url: null };
       case "refresh_artifacts":
         return { type: "artifacts_refreshed", written: 2, unchanged: 3, conflicts: 1, conflict_paths: ["artifacts/work/item.md"] };
       default:

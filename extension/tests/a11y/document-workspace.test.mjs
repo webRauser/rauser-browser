@@ -49,6 +49,9 @@ test("saved Views open from the sidebar and stream both sources", async (t) => {
   await page.exposeFunction("fixtureNativeRequest", async (request) => {
     requests.push(request);
     const envelope = { request_id: request.request_id, protocol_version: request.protocol_version };
+    if (request.type === "get_knowledge_search") {
+      return { ...envelope, type: "knowledge_search_status", revision: "missing", url: null };
+    }
     if (request.type === "read_workspace_document") {
       if (request.id === 0) await latePreview.promise;
       return {
@@ -100,4 +103,72 @@ test("saved Views open from the sidebar and stream both sources", async (t) => {
   await page.getByRole("button", { name: /Delta note/ }).waitFor();
   await page.locator("[data-theme-toggle]").click();
   await audit(t, page, "document-workspace/light");
+});
+
+test("Settings connects a URL and Workspace uses it independently of saved summaries", async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1200, height: 830 }, serviceWorkers: "block" });
+  await routeFixturePages(t, context);
+  const settings = await context.newPage();
+  const fixtureConfig = { state: "configured", runs: [], pageUrl: PAGE_URL };
+  const url = "https://knowledge.example.test/search";
+  await settings.addInitScript(installChrome, { ...fixtureConfig, pageName: "options" });
+  await settings.goto(ORIGIN + "/options.html#knowledge-base-search");
+  const region = settings.getByRole("region", { name: "Knowledge base search" });
+  await settings.evaluate(() => { fixture.knowledgeSearchPostRequired = true; });
+  await region.getByLabel("Search API URL").fill(url);
+  await region.getByRole("button", { name: "Test and connect" }).click();
+  await region.getByText(/This endpoint documents a POST search/).waitFor();
+  await region.getByRole("checkbox", { name: "Allow POST search" }).check();
+  await region.getByRole("button", { name: "Test and connect" }).click();
+  await region.getByText("Connected. Test match “Fixture reference”.").waitFor();
+  const provider = await settings.evaluate(() => fixture.knowledgeSearch);
+  assert.equal(provider.url, url);
+  assert.deepEqual(await settings.evaluate(() => fixture.requests.filter((r) => r.type === "set_knowledge_search")
+    .map((request) => [request.expected_revision, request.allow_post ?? false])), [["missing", false], ["missing", true]]);
+
+  const workspace = await context.newPage();
+  const slowProvider = Promise.withResolvers();
+  let providerRequests = 0;
+  await workspace.exposeFunction("fixtureNativeRequest", async (request) => {
+    const envelope = { request_id: request.request_id, protocol_version: request.protocol_version };
+    if (request.type === "get_knowledge_search") return { ...provider, ...envelope };
+    if (request.type === "search_knowledge_base") {
+      assert.equal(request.expected_revision, provider.revision);
+      assert.equal(request.query, "Aurora");
+      providerRequests++;
+      if (providerRequests === 2) return { ...envelope, type: "error", code: "service_unavailable", message: "Provider offline." };
+      await slowProvider.promise;
+      return { ...envelope, type: "knowledge_search_results", limited: false, items: [
+        { title: "External result", snippet: "<b>Inert excerpt</b>", url: "https://docs.example.test/reference" },
+      ] };
+    }
+    assert.equal(request.type, "search_document_workspace");
+    assert.equal(request.summaries_only, true);
+    return { ...envelope, type: "document_workspace_batch", scan_id: FIRST, checked: 1, skipped: 0,
+      limited: false, complete: true, knowledge_unavailable: false, summaries_unavailable: false,
+      items: [hit(0, "summary", "Independent summary")] };
+  });
+  const view = { [`document-view:${FIRST}`]: "Aurora" };
+  await workspace.addInitScript({ content: `(${installChrome.toString()})(${JSON.stringify({ ...fixtureConfig, pageName: "workspace", bridge: true })});
+    void chrome.storage.local.set(${JSON.stringify(view)});` });
+  await workspace.goto(ORIGIN + "/document-workspace.html#" + FIRST);
+  await workspace.getByRole("button", { name: /Independent summary/ }).waitFor();
+  assert.equal(await workspace.getByRole("button", { name: /External result/ }).count(), 0);
+  slowProvider.resolve();
+  await workspace.getByRole("button", { name: /External result/ }).click();
+  await workspace.locator("#preview-document").getByText("<b>Inert excerpt</b>").waitFor();
+  assert.equal(await workspace.locator("#preview-document b").count(), 0);
+  assert.equal(await workspace.getByRole("link", { name: "Open source" }).getAttribute("href"), "https://docs.example.test/reference");
+  assert.equal(await workspace.getByRole("link", { name: "Search settings" }).getAttribute("href"), "options.html#knowledge-base-search");
+  await workspace.getByRole("button", { name: "Refresh" }).click();
+  await workspace.getByText(/Knowledge-base search failed.*Provider offline/).waitFor();
+  await workspace.getByRole("button", { name: /Independent summary/ }).waitFor();
+  assert.equal(providerRequests, 2);
+
+  await region.getByRole("button", { name: "Use local folder" }).click();
+  await region.getByText("Searching the local knowledge-base folder.").waitFor();
+  assert.equal(await settings.evaluate(() => fixture.knowledgeSearch.url), null);
 });

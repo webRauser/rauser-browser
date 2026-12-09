@@ -1880,12 +1880,74 @@ pub struct SummaryOpened {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct GetKnowledgeSearchRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetKnowledgeSearchRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub expected_revision: String,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_post: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KnowledgeSearchStatus {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub revision: String,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchKnowledgeBaseRequest {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub query: String,
+    pub expected_revision: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KnowledgeSearchResults {
+    pub protocol_version: u32,
+    pub request_id: String,
+    pub items: Vec<KnowledgeSearchHit>,
+    pub limited: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KnowledgeSearchHit {
+    pub title: String,
+    pub snippet: String,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SearchDocumentWorkspaceRequest {
     pub protocol_version: u32,
     pub request_id: String,
     pub query: String,
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub scan_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summaries_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2459,6 +2521,9 @@ pub struct TaskFoldersListed {
 pub enum Request {
     SearchDocumentWorkspace(SearchDocumentWorkspaceRequest),
     ReadWorkspaceDocument(ReadWorkspaceDocumentRequest),
+    GetKnowledgeSearch(GetKnowledgeSearchRequest),
+    SetKnowledgeSearch(SetKnowledgeSearchRequest),
+    SearchKnowledgeBase(SearchKnowledgeBaseRequest),
     StageOutboundLinks(StageOutboundLinksRequest),
     PublishOutboundLinks(PublishOutboundLinksRequest),
     DrainOutboundLinks(DrainOutboundLinksRequest),
@@ -2528,6 +2593,9 @@ impl Request {
         match self {
             Self::SearchDocumentWorkspace(value) => value.protocol_version,
             Self::ReadWorkspaceDocument(value) => value.protocol_version,
+            Self::GetKnowledgeSearch(value) => value.protocol_version,
+            Self::SetKnowledgeSearch(value) => value.protocol_version,
+            Self::SearchKnowledgeBase(value) => value.protocol_version,
             Self::StageOutboundLinks(value) => value.protocol_version,
             Self::PublishOutboundLinks(value) => value.protocol_version,
             Self::DrainOutboundLinks(value) => value.protocol_version,
@@ -2597,6 +2665,9 @@ impl Request {
         match self {
             Self::SearchDocumentWorkspace(value) => &value.request_id,
             Self::ReadWorkspaceDocument(value) => &value.request_id,
+            Self::GetKnowledgeSearch(value) => &value.request_id,
+            Self::SetKnowledgeSearch(value) => &value.request_id,
+            Self::SearchKnowledgeBase(value) => &value.request_id,
             Self::StageOutboundLinks(value) => &value.request_id,
             Self::PublishOutboundLinks(value) => &value.request_id,
             Self::DrainOutboundLinks(value) => &value.request_id,
@@ -2668,6 +2739,8 @@ impl Request {
 #[allow(clippy::large_enum_variant)]
 pub enum Response {
     DocumentWorkspaceBatch(DocumentWorkspaceBatch),
+    KnowledgeSearchStatus(KnowledgeSearchStatus),
+    KnowledgeSearchResults(KnowledgeSearchResults),
     WorkspaceDocument(WorkspaceDocument),
     OutboundLinksStaged(OutboundLinksStaged),
     OutboundLinksDrained(OutboundLinksDrained),
@@ -2726,6 +2799,8 @@ impl Response {
     pub fn protocol_version(&self) -> u32 {
         match self {
             Self::DocumentWorkspaceBatch(value) => value.protocol_version,
+            Self::KnowledgeSearchStatus(value) => value.protocol_version,
+            Self::KnowledgeSearchResults(value) => value.protocol_version,
             Self::WorkspaceDocument(value) => value.protocol_version,
             Self::OutboundLinksStaged(value) => value.protocol_version,
             Self::OutboundLinksDrained(value) => value.protocol_version,
@@ -2784,6 +2859,8 @@ impl Response {
     pub fn request_id(&self) -> &str {
         match self {
             Self::DocumentWorkspaceBatch(value) => &value.request_id,
+            Self::KnowledgeSearchStatus(value) => &value.request_id,
+            Self::KnowledgeSearchResults(value) => &value.request_id,
             Self::WorkspaceDocument(value) => &value.request_id,
             Self::OutboundLinksStaged(value) => &value.request_id,
             Self::OutboundLinksDrained(value) => &value.request_id,
