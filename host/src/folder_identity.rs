@@ -5,6 +5,9 @@
 use anyhow::{Context, Result, bail};
 use cap_std::fs::Dir;
 
+#[cfg(target_os = "macos")]
+pub(crate) use macos::volume_uuid;
+
 pub(crate) fn directory_identity(dir: &Dir, expected: Option<&str>) -> Result<String> {
     let handle = dir
         .try_clone()
@@ -26,7 +29,7 @@ pub(crate) fn directory_identity(dir: &Dir, expected: Option<&str>) -> Result<St
             if expected.is_some_and(|identity| identity.starts_with("unix:")) {
                 return Ok(legacy);
             }
-            let volume = macos::volume_uuid(&handle, &metadata)?;
+            let volume = volume_uuid(&handle, &metadata)?;
             identity_from_observation(metadata.dev(), metadata.ino(), volume, expected)
         }
         #[cfg(not(target_os = "macos"))]
@@ -117,17 +120,20 @@ mod macos {
     /// Bind the safe reader's own observation to our held descriptor. The
     /// device-node check is necessary: pathname checks before and after a
     /// read alone allow another volume to occupy a path during that read.
-    pub(super) fn volume_uuid(handle: &File, opened: &Metadata) -> Result<Option<[u8; 16]>> {
+    pub(crate) fn volume_uuid(handle: &File, opened: &Metadata) -> Result<Option<[u8; 16]>> {
+        if !opened.is_dir() && !opened.is_file() {
+            bail!("volume identity needs a regular file or directory");
+        }
         let filesystem =
-            rustix::fs::fstatfs(handle).context("identifying the opened home folder's mount")?;
-        let native_path = rustix::fs::getpath(handle).context("locating the opened home folder")?;
+            rustix::fs::fstatfs(handle).context("identifying the opened object's mount")?;
+        let native_path = rustix::fs::getpath(handle).context("locating the opened object")?;
         let path = Path::new(std::ffi::OsStr::from_bytes(native_path.to_bytes()));
-        same_directory(
+        same_object(
             opened,
-            &fs::metadata(path).context("checking the opened home folder path")?,
+            &fs::metadata(path).context("checking the opened object's path")?,
         )?;
         let observed =
-            whichdisk::resolve(path).context("reading the home folder's volume identity")?;
+            whichdisk::resolve(path).context("reading the opened object's volume identity")?;
         // APFS's sealed and data mounts can share a device number. Bind both
         // mount names as well, instead of treating st_dev alone as a mount.
         let source = terminated_bytes(&filesystem.f_mntfromname);
@@ -138,12 +144,12 @@ mod macos {
             observed.device().as_bytes(),
             observed.mount_point().as_os_str().as_bytes(),
         ) {
-            bail!("the home folder's mount changed while reading its identity");
+            bail!("the mount changed while reading its identity");
         }
         let reading = observed.volume_identity();
         let uuid = match reading {
             Some(reading) if !reading.is_vouched() => {
-                bail!("the home folder's volume identity could not be verified")
+                bail!("the volume identity could not be verified")
             }
             Some(reading) => match reading.identity() {
                 whichdisk::VolumeIdentity::FsUuid(uuid) if uuid != [0; 16] => Some(uuid),
@@ -153,36 +159,35 @@ mod macos {
         };
         let source = Path::new(observed.device());
         let uuid = if uuid.is_some() && source.starts_with("/dev") {
-            let node =
-                fs::symlink_metadata(source).context("checking the home folder's volume device")?;
+            let node = fs::symlink_metadata(source)
+                .context("checking the opened object's volume device")?;
             if !(node.file_type().is_block_device() || node.file_type().is_char_device())
                 || node.rdev() != opened.dev()
             {
-                bail!("the home folder's volume changed while reading its identity");
+                bail!("the volume changed while reading its identity");
             }
             uuid
         } else {
             // Network/pseudo-filesystems do not have a device node that can
-            // bind this independent observation to the opened directory.
+            // bind this independent observation to the opened object.
             None
         };
-        same_directory(
+        same_object(
             opened,
-            &handle
-                .metadata()
-                .context("rechecking the opened home folder")?,
+            &handle.metadata().context("rechecking the opened object")?,
         )?;
         let current_mount =
-            rustix::fs::fstatfs(handle).context("rechecking the opened home folder's mount")?;
+            rustix::fs::fstatfs(handle).context("rechecking the opened object's mount")?;
         if filesystem.f_type != current_mount.f_type
             || filesystem.f_mntfromname != current_mount.f_mntfromname
             || filesystem.f_mntonname != current_mount.f_mntonname
         {
-            bail!("the home folder's mount changed while reading its identity");
+            bail!("the mount changed while reading its identity");
         }
-        same_directory(
+        same_object(
             opened,
-            &fs::metadata(observed.canonical_path()).context("rechecking the home folder path")?,
+            &fs::metadata(observed.canonical_path())
+                .context("rechecking the opened object's path")?,
         )?;
         Ok(uuid)
     }
@@ -204,9 +209,12 @@ mod macos {
         held_source == observed_source && held_mountpoint == observed_mountpoint
     }
 
-    fn same_directory(expected: &Metadata, actual: &Metadata) -> Result<()> {
-        if !actual.is_dir() || (expected.dev(), expected.ino()) != (actual.dev(), actual.ino()) {
-            bail!("the selected home folder changed while reading its identity");
+    fn same_object(expected: &Metadata, actual: &Metadata) -> Result<()> {
+        if expected.is_dir() != actual.is_dir()
+            || expected.is_file() != actual.is_file()
+            || (expected.dev(), expected.ino()) != (actual.dev(), actual.ino())
+        {
+            bail!("the opened object changed while reading its identity");
         }
         Ok(())
     }

@@ -23,6 +23,8 @@ use super::{
     CheckedRead, Kind, Location, MAX_DEPTH, Workspace, digest, document, knowledge_exclusions,
     open_child, preview_body, read_checked, refresh_config, strip_prefix,
 };
+#[cfg(target_os = "macos")]
+use super::{checked_file, same_occupant};
 use crate::config::{ConfigLock, ConfigStore};
 use crate::knowledge_search::Settings;
 use crate::layout::SUMMARIES_DIR;
@@ -101,32 +103,20 @@ fn entry_request(key: &str, id: &str) -> Result<Hash> {
     profile(key)
 }
 
-/// Sample object identity and creation time from one checked handle. The
-/// creation time distinguishes an ID reused after deletion. Missing identity
-/// leaves the ordinary reader usable and prevents issuing a Keep proof.
+/// Sample a transient instance for comparing checked handles during one
+/// scan or read. macOS device numbers are valid for this comparison.
 pub(super) fn instance(file: &File) -> Option<Hash> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        use std::time::UNIX_EPOCH;
 
         let metadata = file.metadata().ok()?;
-        let (before_epoch, birth) = match metadata.created().ok()?.duration_since(UNIX_EPOCH) {
-            Ok(birth) => (false, birth),
-            Err(error) => (true, error.duration()),
-        };
-        if metadata.ino() == 0 || birth.is_zero() {
-            return None;
-        }
-        let value = (
-            std::env::consts::OS,
+        unix_instance(
             metadata.dev(),
             metadata.ino(),
-            before_epoch,
-            birth.as_secs(),
-            birth.subsec_nanos(),
-        );
-        Some(digest(&serde_json::to_vec(&value).ok()?))
+            metadata.created().ok()?,
+            None,
+        )
     }
     #[cfg(windows)]
     {
@@ -141,10 +131,61 @@ pub(super) fn instance(file: &File) -> Option<Hash> {
     }
 }
 
+#[cfg(unix)]
+fn unix_instance(
+    device: u64,
+    inode: u64,
+    created: std::time::SystemTime,
+    volume: Option<[u8; 16]>,
+) -> Option<Hash> {
+    let (before_epoch, birth) = match created.duration_since(std::time::UNIX_EPOCH) {
+        Ok(birth) => (false, birth),
+        Err(error) => (true, error.duration()),
+    };
+    if inode == 0 || birth.is_zero() {
+        return None;
+    }
+    let birth = (before_epoch, birth.as_secs(), birth.subsec_nanos());
+    let bytes = match volume {
+        Some(volume) => serde_json::to_vec(&("macos-volume", volume, inode, birth)),
+        None => serde_json::to_vec(&(
+            std::env::consts::OS,
+            device,
+            inode,
+            birth.0,
+            birth.1,
+            birth.2,
+        )),
+    };
+    Some(digest(&bytes.ok()?))
+}
+
+/// A UUID-backed grant uses the volume of the actual opened object. Failure
+/// to verify that volume cannot silently turn into an exact Unix identity.
+fn persisted_instance(file: &File, uuid_backed: bool, observed: Hash) -> Option<Hash> {
+    #[cfg(target_os = "macos")]
+    if uuid_backed {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = file.metadata().ok()?;
+        let volume = crate::folder_identity::volume_uuid(file, &metadata).ok()??;
+        return unix_instance(
+            metadata.dev(),
+            metadata.ino(),
+            metadata.created().ok()?,
+            Some(volume),
+        );
+    }
+    let _ = (file, uuid_backed);
+    Some(observed)
+}
+
 struct Scope {
     binding: Hash,
     root: Dir,
     excluded: Vec<PathBuf>,
+    uuid_backed: bool,
+    opened_instances: (Hash, Hash),
 }
 
 impl Scope {
@@ -206,7 +247,9 @@ impl Scope {
                 return None;
             }
         }
-        let selected_instance = instance(&held)?;
+        let uuid_backed = grant.starts_with("macos:");
+        let selected_observed = instance(&held)?;
+        let selected_instance = persisted_instance(&held, uuid_backed, selected_observed)?;
         if chosen.canonicalize().ok()? != canonical {
             return None;
         }
@@ -214,7 +257,17 @@ impl Scope {
             Kind::Knowledge => selected,
             Kind::Summary => open_child(&selected, SUMMARIES_DIR).ok()?,
         };
-        let source_instance = instance(&root.try_clone().ok()?.into_std_file())?;
+        let (source_observed, source_instance) = match kind {
+            Kind::Knowledge => (selected_observed, selected_instance),
+            Kind::Summary => {
+                let handle = root.try_clone().ok()?.into_std_file();
+                let observed = instance(&handle)?;
+                (
+                    observed,
+                    persisted_instance(&handle, uuid_backed, observed)?,
+                )
+            }
+        };
         let explicit_kb = kind == Kind::Knowledge && storage.knowledge_base_dir.is_some();
         let binding = (
             kind,
@@ -229,7 +282,31 @@ impl Scope {
             binding: digest(&serde_json::to_vec(&binding).ok()?),
             root,
             excluded,
+            uuid_backed,
+            opened_instances: (selected_observed, source_observed),
         })
+    }
+
+    fn checked_instance(&self, read: &CheckedRead, path: &Path) -> Option<Hash> {
+        let expected = read.instance?;
+        #[cfg(target_os = "macos")]
+        if self.uuid_backed {
+            let persistent = checked_file(&self.root, path, |file| {
+                let (opened, metadata) = file.open_checked()?;
+                let handle = opened.into_std();
+                if !same_occupant(&read.metadata, &metadata)? || instance(&handle) != Some(expected)
+                {
+                    return Ok(None);
+                }
+                Ok(persisted_instance(&handle, true, expected))
+            })
+            .ok()??;
+            // The volume observation can take time. Check the name again
+            // through the same no-follow reader before accepting the stamp.
+            return read.still_named(&self.root, path).then_some(persistent);
+        }
+        let _ = self.uuid_backed;
+        read.still_named(&self.root, path).then_some(expected)
     }
 
     fn allows(&self, path: &Path) -> bool {
@@ -293,7 +370,9 @@ impl Authority {
             }
             match (self.scope(kind), Scope::open(config, kind)) {
                 (Some(expected), Some(current)) => {
-                    expected.binding == current.binding && expected.excluded == current.excluded
+                    expected.binding == current.binding
+                        && expected.opened_instances == current.opened_instances
+                        && expected.excluded == current.excluded
                 }
                 (None, None) => true,
                 _ => false,
@@ -338,11 +417,11 @@ impl Authority {
             return Err(State::Unavailable);
         }
         let read = read_checked(&scope.root, &path).map_err(|_| State::Unavailable)?;
-        if !read.still_named(&scope.root, &path) {
-            return Err(State::Unavailable);
-        }
+        let instance = scope
+            .checked_instance(&read, &path)
+            .ok_or(State::Unavailable)?;
         let doc = document(reference.kind, &path, &read.bytes).ok_or(State::Unavailable)?;
-        if read.instance != Some(reference.instance) || digest(&read.bytes) != reference.digest {
+        if instance != reference.instance || digest(&read.bytes) != reference.digest {
             return Err(State::Changed);
         }
         Ok(render(doc))
@@ -415,7 +494,7 @@ impl Proof {
         found: &Location,
         read: &CheckedRead,
     ) -> Option<Self> {
-        let instance = found.instance?;
+        found.instance?;
         let parts = found
             .path
             .components()
@@ -429,9 +508,10 @@ impl Proof {
         }
         let authority = Authority::capture(config, [found.kind]);
         let scope = authority.scope(found.kind)?;
-        if !scope.allows(&found.path) || !read.still_named(&scope.root, &found.path) {
+        if !scope.allows(&found.path) {
             return None;
         }
+        let instance = scope.checked_instance(read, &found.path)?;
         authority.recheck_folders(config).ok()?;
         let lock = config.lock_for_read().ok()?;
         if !lock.still_names_held_file() {
@@ -876,6 +956,30 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn uuid_backed_shortlist_instance_survives_device_renumbering() {
+        use std::time::UNIX_EPOCH;
+
+        let born = UNIX_EPOCH + Duration::new(1000, 17);
+        let volume = Some([0x42; 16]);
+        let kept = unix_instance(7, 41, born, volume).unwrap();
+
+        assert_eq!(unix_instance(19, 41, born, volume), Some(kept));
+        assert_ne!(unix_instance(19, 41, born, Some([0x62; 16])), Some(kept));
+        assert_ne!(unix_instance(19, 42, born, volume), Some(kept));
+        assert_ne!(
+            unix_instance(19, 41, born + Duration::from_nanos(1), volume),
+            Some(kept)
+        );
+        assert_ne!(unix_instance(19, 41, born, None), Some(kept));
+        assert_ne!(
+            unix_instance(7, 41, born, None),
+            unix_instance(19, 41, born, None),
+            "an exact Unix identity must still check the current device"
+        );
+    }
 
     #[test]
     fn bounded_membership_allows_duplicates_and_revision_replacement_at_capacity() {
