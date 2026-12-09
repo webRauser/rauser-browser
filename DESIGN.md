@@ -1165,6 +1165,21 @@ Search results provide inert text excerpts and validated, explicitly opened web 
 Saved summaries continue to arrive over their own native connection when the search API is slow or unavailable.
 **Search settings** opens the connection controls from the Workspace. **Use local folder** restores the local knowledge-base scan.
 
+**Shortlist.** Select **Keep** after a checked local Markdown or saved-summary preview.
+Open **Shortlist** from the Workspace header or its direct route to read kept documents across Views and browser restarts.
+Each Chrome profile has one list of up to 32 references.
+Keeping the same file revision resolves to the existing entry.
+Remove discards the reference and preserves the source file.
+
+The browser retains the profile key in local extension storage.
+The host stores checked references in private settings state and resolves them against current picker permission, source and file identity, and the full-file digest.
+A new Keep requires proof from a current checked preview on the same native connection.
+Changes or replacements require a fresh preview and Keep.
+Unavailable entries retain a Remove action and show a generic label.
+Shortlist uses the existing safe reader and sends no provider requests.
+An active or unreadable search API setting makes local knowledge-base references unavailable while individually authorized saved summaries remain usable.
+Ordinary previews remain available when a filesystem cannot supply a checked file instance.
+
 ### 5.5 Related pages
 
 **Artifact Explorer.** The sidebar's **Artifact Explorer** button opens a full web page in the browser's main area, reusing an existing Explorer tab when available.

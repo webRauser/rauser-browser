@@ -867,6 +867,16 @@ history queries; their reindex skips the newer summary markers. Re-upgrade
 and run `brauser reindex` to recover the view from the unchanged logs.
 
 
+### Document Workspace Shortlist (additive within version 8)
+
+- A `read_workspace_document` request can include `shortlist_profile_key`, a random browser-profile key held in trusted extension storage. A checked preview may return `keep_token`. An older host can still serve the ordinary preview after the client retries without the optional input.
+- `keep_workspace_document` accepts `profile_key` and the latest proof from the same native connection. The host rechecks the source and file before saving. `workspace_document_kept` returns the entry `id`, including the existing ID for a duplicate Keep of the same revision.
+- `list_workspace_shortlist` takes `profile_key` and returns up to 32 checked entries. Each carries an `id` and `state`. Only `ready` carries `title` and `kind`. The host derives all locators and withholds identifying details from `changed` and `unavailable` entries.
+- `open_workspace_shortlist_item` takes `profile_key` and `id` and returns `workspace_shortlist_document`. Each Open repeats the checks. A nonready reply supplies a generic entry, null body and source URL, and false truncation. An authorized read uses the ordinary Workspace preview bounds.
+- `remove_workspace_shortlist_item` takes `profile_key` and `id` and returns `workspace_shortlist_removed` whether the immutable ID was present or absent. It updates only the profile's Shortlist.
+
+The profile key selects a list. Picker grants and checked reads still govern source access. Shortlist requests make no provider calls.
+
 ### Related open tabs (additive within version 8)
 
 `start_run` and `start_auto_summary` accept an optional `open_tabs` list of

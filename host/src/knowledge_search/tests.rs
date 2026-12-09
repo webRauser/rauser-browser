@@ -252,6 +252,49 @@ fn invalid_or_concurrent_setup_keeps_the_latest_saved_choice() {
 }
 
 #[test]
+fn checked_settings_handle_allows_atomic_replacement_and_rejects_the_changed_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let config = ConfigStore::load_from(folder.path().join("config.toml"));
+    let (original, _) = Settings::update_with(
+        &config,
+        "missing",
+        None,
+        None,
+        false,
+        |_, _, _| unreachable!(),
+    )
+    .unwrap();
+    let directory = Dir::open_ambient_dir(folder.path(), ambient_authority()).unwrap();
+    let Inspection::Present(reader) =
+        Occupant::inspect_replaceable_settings(&directory, SETTINGS_FILE.into()).unwrap()
+    else {
+        panic!("the settings file should be readable");
+    };
+    let (bytes, _held, _) = reader.read_opened().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Settings>(&bytes)
+            .unwrap()
+            .revision(),
+        original.revision(),
+    );
+
+    let (replacement, _) = Settings::update_with(
+        &config,
+        &original.revision(),
+        None,
+        None,
+        false,
+        |_, _, _| unreachable!(),
+    )
+    .unwrap();
+    assert!(reader.read().is_err(), "the checked name has been replaced");
+    assert_eq!(
+        Settings::load(&config).unwrap().revision(),
+        replacement.revision()
+    );
+}
+
+#[test]
 fn url_and_api_description_are_validated_before_sending_the_phrase() {
     for url in [
         "http://docs.example.test/search",

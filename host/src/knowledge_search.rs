@@ -3,11 +3,11 @@
 
 mod http;
 
-use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 
 use brauser_protocol::{ErrorCode, KnowledgeSearchHit};
+use cap_std::{ambient_authority, fs::Dir};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::{Host, Url};
@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::config::{ConfigStore, publish_config};
 use crate::presentation::plain_line;
+use crate::vault::stash_search::{Inspection, Occupant};
 
 const SETTINGS_FILE: &str = "knowledge-search.json";
 const SETTINGS_BYTES: u64 = 8192;
@@ -108,28 +109,25 @@ pub(super) struct Settings {
 impl Settings {
     pub(super) fn load(config: &ConfigStore) -> Result<Self> {
         let directory = config.dir().map_err(|_| STORE_ERROR)?;
-        let path = directory.join(SETTINGS_FILE);
-        let metadata = match path.symlink_metadata() {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(Self {
-                    format: VERSION,
-                    generation: None,
-                    connection: None,
-                });
-            }
+        let empty = || Self {
+            format: VERSION,
+            generation: None,
+            connection: None,
+        };
+        let directory = match Dir::open_ambient_dir(directory, ambient_authority()) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(empty()),
             Err(_) => return Err(UNREADABLE_SETTINGS),
         };
-        if !metadata.is_file() || metadata.len() > SETTINGS_BYTES {
-            return Err(UNREADABLE_SETTINGS);
-        }
-        let mut bytes = Vec::new();
-        File::open(path)
-            .and_then(|file| file.take(SETTINGS_BYTES + 1).read_to_end(&mut bytes))
-            .map_err(|_| UNREADABLE_SETTINGS)?;
-        if bytes.len() as u64 > SETTINGS_BYTES {
-            return Err(UNREADABLE_SETTINGS);
-        }
+        let bytes = match Occupant::inspect_replaceable_settings(&directory, SETTINGS_FILE.into())
+            .map_err(|_| UNREADABLE_SETTINGS)?
+        {
+            Inspection::Absent => return Ok(empty()),
+            Inspection::Present(file) if file.reservation() <= SETTINGS_BYTES + 1 => {
+                file.read().map_err(|_| UNREADABLE_SETTINGS)?
+            }
+            _ => return Err(UNREADABLE_SETTINGS),
+        };
         let saved: Self = serde_json::from_slice(&bytes).map_err(|_| UNREADABLE_SETTINGS)?;
         if saved.format != VERSION
             || saved
@@ -144,6 +142,13 @@ impl Settings {
             return Err(UNREADABLE_SETTINGS);
         }
         Ok(saved)
+    }
+
+    /// Local reads only need to know whether local search is allowed and
+    /// which settings publication granted it. This never contacts a provider.
+    pub(crate) fn local_revision(config: &ConfigStore) -> Option<String> {
+        let settings = Self::load(config).ok()?;
+        settings.connection.is_none().then(|| settings.revision())
     }
 
     pub(super) fn revision(&self) -> String {

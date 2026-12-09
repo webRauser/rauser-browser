@@ -1674,6 +1674,10 @@
       "oneOf": [
         { "$ref": "#/$defs/SearchDocumentWorkspaceRequest" },
         { "$ref": "#/$defs/ReadWorkspaceDocumentRequest" },
+        { "$ref": "#/$defs/KeepWorkspaceDocumentRequest" },
+        { "$ref": "#/$defs/ListWorkspaceShortlistRequest" },
+        { "$ref": "#/$defs/OpenWorkspaceShortlistItemRequest" },
+        { "$ref": "#/$defs/RemoveWorkspaceShortlistItemRequest" },
         { "$ref": "#/$defs/GetKnowledgeSearchRequest" },
         { "$ref": "#/$defs/SetKnowledgeSearchRequest" },
         { "$ref": "#/$defs/SearchKnowledgeBaseRequest" },
@@ -1783,6 +1787,10 @@
         { "$ref": "#/$defs/KnowledgeSearchStatus" },
         { "$ref": "#/$defs/KnowledgeSearchResults" },
         { "$ref": "#/$defs/WorkspaceDocument" },
+        { "$ref": "#/$defs/WorkspaceDocumentKept" },
+        { "$ref": "#/$defs/WorkspaceShortlist" },
+        { "$ref": "#/$defs/WorkspaceShortlistDocument" },
+        { "$ref": "#/$defs/WorkspaceShortlistRemoved" },
         { "$ref": "#/$defs/OutboundLinksStaged" },
         { "$ref": "#/$defs/OutboundLinksDrained" },
         { "$ref": "#/$defs/OutboundLinksRecorded" },
@@ -4808,7 +4816,8 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 999
-        }
+        },
+        "shortlist_profile_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"}
       }
     },
     "WorkspaceDocument": {
@@ -4855,9 +4864,125 @@
         },
         "truncated": {
           "type": "boolean"
-        }
+        },
+        "keep_token": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
       }
     },
+    "KeepWorkspaceDocumentRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Keep a checked preview on its native connection.",
+      "required": ["type","protocol_version","request_id","profile_key","keep_token"],
+      "properties": {
+        "type": {"const":"keep_workspace_document"},
+        "protocol_version": {"type":"integer","const":8},
+        "request_id": {"type":"string","minLength":1,"maxLength":128},
+        "profile_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
+        "keep_token": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+      }
+    },
+    "ListWorkspaceShortlistRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "List the selected browser profile's checked references.",
+      "required": ["type","protocol_version","request_id","profile_key"],
+      "properties": {
+        "type": {"const":"list_workspace_shortlist"},
+        "protocol_version": {"type":"integer","const":8},
+        "request_id": {"type":"string","minLength":1,"maxLength":128},
+        "profile_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"}
+      }
+    },
+    "OpenWorkspaceShortlistItemRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Open a saved reference after rechecking its authority and identity.",
+      "required": ["type","protocol_version","request_id","profile_key","id"],
+      "properties": {
+        "type": {"const":"open_workspace_shortlist_item"},
+        "protocol_version": {"type":"integer","const":8},
+        "request_id": {"type":"string","minLength":1,"maxLength":128},
+        "profile_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
+        "id": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+      }
+    },
+    "RemoveWorkspaceShortlistItemRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Remove one saved reference by its immutable ID.",
+      "required": ["type","protocol_version","request_id","profile_key","id"],
+      "properties": {
+        "type": {"const":"remove_workspace_shortlist_item"},
+        "protocol_version": {"type":"integer","const":8},
+        "request_id": {"type":"string","minLength":1,"maxLength":128},
+        "profile_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
+        "id": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+      }
+    },
+    "WorkspaceDocumentKept": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The checked reference's saved ID.",
+      "required": ["type","protocol_version","request_id","id"],
+      "properties": {
+        "type": {"const":"workspace_document_kept"},
+        "protocol_version": {"type":"integer","const":8},
+        "request_id": {"type":"string","minLength":1,"maxLength":128},
+        "id": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+      }
+    },
+    "WorkspaceShortlist": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Current checked and unavailable references for this profile.",
+      "required": ["type","protocol_version","request_id","items"],
+      "properties": {
+        "type": {"const":"workspace_shortlist"},
+        "protocol_version": {"type":"integer","const":8},
+        "request_id": {"type":"string","minLength":1,"maxLength":128},
+        "items": {"type":"array","maxItems":32,"items":{"$ref":"#/$defs/WorkspaceShortlistEntry"}}
+      }
+    },
+    "WorkspaceShortlistDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A revalidated document or an unavailable reference.",
+      "required": ["type","protocol_version","request_id","entry","body","source_url","truncated"],
+      "properties": {
+        "type": {"const":"workspace_shortlist_document"},
+        "protocol_version": {"type":"integer","const":8},
+        "request_id": {"type":"string","minLength":1,"maxLength":128},
+        "entry": {"$ref":"#/$defs/WorkspaceShortlistEntry"},
+        "body": {"oneOf":[{"type":"string","minLength":0,"maxLength":131072},{"type":"null"}]},
+        "source_url": {"oneOf":[{"type":"string","minLength":1,"maxLength":8192},{"type":"null"}]},
+        "truncated": {"type":"boolean"}
+      }
+    },
+    "WorkspaceShortlistRemoved": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The reference is absent from this browser profile's list.",
+      "required": ["type","protocol_version","request_id","id"],
+      "properties": {
+        "type": {"const":"workspace_shortlist_removed"},
+        "protocol_version": {"type":"integer","const":8},
+        "request_id": {"type":"string","minLength":1,"maxLength":128},
+        "id": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+      }
+    },
+    "WorkspaceShortlistEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Only a ready entry discloses title and source kind.",
+      "required": ["id","state"],
+      "properties": {
+        "id": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+        "state": {"$ref":"#/$defs/WorkspaceShortlistState"},
+        "title": {"type":"string","minLength":1,"maxLength":240},
+        "kind": {"$ref":"#/$defs/DocumentWorkspaceKind"}
+      }
+    },
+    "WorkspaceShortlistState": {"type":"string","enum":["ready","changed","unavailable"]},
     "ReadSummaryRequest": {
       "type": "object",
       "additionalProperties": false,
