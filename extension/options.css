@@ -170,6 +170,25 @@
 }
 .setting-help:empty, .settings-page p[role="status"]:empty { display: none; }
 
+#getting-started-home [for="folder-path"] {
+  font-size: 1.21rem;
+  line-height: 1.4;
+}
+#getting-started-next { margin-top: 14px; }
+.settings-action-result {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--brauser-well);
+}
+.settings-card .settings-action-result.warning {
+  background: var(--brauser-warning-surface);
+  color: var(--brauser-warning);
+}
+#harness-state, #knowledge-search-status { margin: 8px 0 0; }
+#agent-setup-controls, #knowledge-search-form { margin-top: 12px; }
+#agent-setup-controls .setting-actions { margin-top: 8px; }
+
 .setting-row, .setting-actions, .setting-input-action {
   display: flex;
   flex-wrap: wrap;

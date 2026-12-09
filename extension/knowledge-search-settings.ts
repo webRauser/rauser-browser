@@ -20,6 +20,7 @@ export function knowledgeSearchSettings(host: HostClient): () => Promise<void> {
   const exampleDetails = element<HTMLDetailsElement>("knowledge-search-test-details");
   const connect = element<HTMLButtonElement>("knowledge-search-connect");
   const local = element<HTMLButtonElement>("knowledge-search-local");
+  const setup = element<HTMLButtonElement>("toggle-search-setup");
   const status = element("knowledge-search-status");
   let saved: KnowledgeSearchStatus | null = null;
   let busy = false;
@@ -30,6 +31,7 @@ export function knowledgeSearchSettings(host: HostClient): () => Promise<void> {
     connect.disabled = endpoint.disabled || endpoint.value.trim() === "";
     local.disabled = busy || !saved?.url;
     local.hidden = !saved?.url;
+    setup.textContent = saved?.url ? "Manage search API…" : "Connect a search API…";
   }
 
   function showActive(testTitle?: string): void {
@@ -38,7 +40,7 @@ export function knowledgeSearchSettings(host: HostClient): () => Promise<void> {
         ? `Connected. Test match “${testTitle}”.`
         : `Connected to ${new URL(saved.url).host}.`;
     } else {
-      status.textContent = "Searching the local knowledge-base folder.";
+      status.textContent = "Search uses the local knowledge base by default.";
     }
   }
 

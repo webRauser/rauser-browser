@@ -151,7 +151,7 @@ function install({
   ]) {
     elements.set(id, new FakeElement(tag));
   }
-  for (const section of ["capture", "folders", "ai", "tasks", "diagnostics"]) {
+  for (const section of ["getting-started", "capture", "folders", "ai", "tasks", "diagnostics"]) {
     elements.set(`settings-${section}`, new FakeElement("section"));
     elements.set(`settings-link-${section}`, new FakeElement("a"));
   }
@@ -159,7 +159,10 @@ function install({
     "choose-capture-folder", "focus-site-address", "go-to-rule-repair", "capture-state", "capture-state-detail", "capture-state-card",
     "adapter-preview-overview", "adapter-preview-example", "adapter-preview-warning", "maintenance-status",
     "captured-sites", "add-site", "adapter-rules", "review-reset-adapters", "reset-adapters-confirm", "cancel-reset-adapters", "detected-harnesses",
-    "settings-global-status"]) {
+    "settings-global-status", "toggle-agent-setup", "toggle-search-setup", "agent-setup-controls", "agent-setup",
+    "agent-setup-prerequisite", "agent-setup-status", "settings-agent-slot", "home-folder-setting", "settings-home-slot",
+    "home-folder-status", "knowledge-base-folder-status", "knowledge-base-search", "getting-started-home-slot", "getting-started-optional",
+    "getting-started-next", "continue-to-capture"]) {
     elements.set(id, new FakeElement("div"));
   }
   elements.get("adapter-editor").hidden = true;
@@ -312,6 +315,7 @@ async function until(condition, what) {
 const captureStateText = () => env.elements.get("capture-state").textContent;
 const captureDetail = () => env.elements.get("capture-state-detail").textContent;
 const statusText = () => env.elements.get("status").textContent || env.elements.get("settings-global-status").textContent;
+const harnessResult = () => env.elements.get("agent-setup-status").textContent;
 const idle = () => !env.elements.get("choose-folder").disabled;
 const nodeText = (node) => [node.textContent, ...(node.children ?? []).map(nodeText)].join(" ");
 
@@ -1831,6 +1835,7 @@ test("a policy change while the picker is open does not overwrite its canceled o
   // is open; the settings page defers that reload until the picker returns,
   // and the reload must not replace the canceled message when nothing changed.
   const state = install({
+    hash: "#capture",
     host: {
       choose_folder: (_request, state) => {
         for (const listener of state.storageChanged) listener({ [POLICY_STORAGE_KEY]: { newValue: undefined } }, "local");
@@ -1876,6 +1881,7 @@ test("choosing a home folder saves the fixed layout, never an older one", async 
 
 test("a host restart drops a folder selection only the old host knew", async () => {
   const state = install({
+    hash: "#capture",
     host: {
       // The first folder save fails, so the selection stays on the page.
       update_config: (request, current) => {
@@ -1907,6 +1913,7 @@ test("a host restart drops a folder selection only the old host knew", async () 
 
 test("a folder selection the host did not save is saved with the next adapter", async () => {
   const state = install({
+    hash: "#capture",
     host: {
       update_config: (request, current) => current.failedOnce ? null
         : (current.failedOnce = true, { type: "error", code: "internal", message: "could not save configuration" }),
@@ -1987,7 +1994,7 @@ test("choosing a knowledge base folder saves it with its own token", async () =>
   assert.equal(lastUpdate().knowledge_base_token, "t");
   assert.equal(lastUpdate().picker_token, null);
   assert.equal(env.elements.get("kb-path").textContent, "/kb");
-  assert.match(statusText(), /^Knowledge base folder saved\./);
+  assert.match(env.elements.get("knowledge-base-folder-status").textContent, /^Knowledge base folder saved\./);
 });
 
 test("Use home folder clears the knowledge base folder without a token", async () => {
@@ -2075,7 +2082,7 @@ test("detect lists both harnesses with versions and Test sends set_up_harness", 
   assert.deepEqual(radios.map((radio) => [radio.type, radio.value]), [["radio", "codex"], ["radio", "claude"]]);
   assert.equal(radios[0].checked, true, "the first usable harness is chosen");
   env.elements.get("test-harness").click();
-  await until(() => statusText().startsWith("Codex is set up") && idle(), "setup to finish");
+  await until(() => harnessResult().startsWith("Codex is set up") && idle(), "setup to finish");
   const hostTypes = state.requests.map((request) => request.type);
   assert.ok(!hostTypes.includes("update_config"));
   assert.ok(state.requests.every((request) => !("harness_token" in request)));
@@ -2104,7 +2111,7 @@ test("a run time limit outside 1 to 60 minutes is not sent", async () => {
     env.elements.get("harness-timeout").value = minutes;
     env.elements.get("harness-timeout").dispatch("input");
     env.elements.get("test-harness").click();
-    await until(() => /whole number of minutes/.test(statusText()) && idle(), `refusal of ${minutes}`);
+    await until(() => /whole number of minutes/.test(harnessResult()) && idle(), `refusal of ${minutes}`);
   }
   assert.ok(!state.requests.some((request) => request.type === "set_up_harness"));
 });
@@ -2260,14 +2267,14 @@ test("service_unavailable shows setup instructions", async () => {
   assert.ok(harnessState().startsWith(SERVICE_SETUP_INSTRUCTIONS));
   assert.ok(harnessState().endsWith(SERVICE_DOWN), "the host's message follows the instructions");
   env.elements.get("detect-harnesses").click();
-  await until(() => idle() && /Could not detect harnesses/.test(statusText()), "detect to fail");
+  await until(() => idle() && /Could not detect harnesses/.test(harnessResult()), "detect to fail");
   assert.ok(harnessState().startsWith(SERVICE_SETUP_INSTRUCTIONS));
   // Other errors are not service setup problems.
   install({ host: { discover_harnesses: () => ({ type: "error", code: "internal", message: "boom" }) } });
   location.hash = "#ai";
   await openSettings();
   env.elements.get("detect-harnesses").click();
-  await until(() => idle() && /Could not detect harnesses: boom/.test(statusText()), "detect to fail");
+  await until(() => idle() && /Could not detect harnesses: boom/.test(harnessResult()), "detect to fail");
   assert.ok(!env.elements.get("harness-state").textContent.includes(SERVICE_SETUP_INSTRUCTIONS));
 });
 
