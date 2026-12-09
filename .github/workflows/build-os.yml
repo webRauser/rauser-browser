@@ -1,31 +1,10 @@
 name: Build and check (one OS)
 
-# Reusable per-OS build. ci.yml calls this once per runner (macOS primary,
-# Windows, and the macOS fallback) so every platform runs identical steps.
-#
-# Two jobs per OS run in parallel (delay-fix rank 12, brwr-f8mm): `build`
-# (the Rust workspace, the extension and the adapter diff) and `scripted`
-# (the scripted-dialogs host's tests and lints, and the headless smoke, which
-# needs only that host and the extension build). They used to be one job:
-# measured on main's runs 42766002259, 42773436197, 42791832704, 42862853705
-# and 43018744435 (2026-11-10/11), the macOS job's median was 776s, of
-# which the scripted-dialogs test (median 183s), its lint (20s) and the smoke
-# (141s) ran after the Rust tests and the extension tests had finished. The
-# split needs two runners per OS at once, so the end-to-end saving depends on
-# runner availability: on #431's runs macOS took 542s and 690s end to end
-# (the second waited ~298s for its second macos-15 runner).
-# Each job keeps its own Rust cache (the action keys it by job id), so
-# neither overwrites the other's compiled dependencies. ci.yml's caller job
-# result fails when either job fails, so "Build and check" still requires
-# both.
-#
-# Platform audit (rank 11): the smoke step is macOS-only (it drives the
-# Unix-only Brauser service over its socket; host/src/service/ is
-# `#[cfg(unix)]`), and so are the `scripted` job's Node install, extension
-# build and scripted-host build, which only feed the smoke (the `build` job
-# runs the Node steps on every OS). Only the TMP step is Windows-only (a
-# drive-speed fix). Every other step runs on every OS. The Python dev-tools tests skip their
-# macOS-only cases (deploy-live, index-lock-watch) elsewhere themselves.
+# Run workspace and cross-language checks, extension and developer tools,
+# scripted-dialogs tests, and the macOS smoke in parallel on each platform.
+# The caller in ci.yml requires every applicable job to succeed. Each Rust
+# build has its own runner and target directory. The macOS smoke restores
+# the scripted job's dependency cache and builds the host from this checkout.
 on:
   workflow_call:
     inputs:
@@ -56,27 +35,20 @@ on:
 permissions:
   contents: read
 
+env:
+  # CI runners must exercise IPC, including the Node tests that use pipes.
+  BRAUSER_REQUIRE_IPC_TESTS: "1"
+  # Keep panic locations and avoid full debug symbols and incremental data.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
 jobs:
   build:
     name: Build and check (${{ inputs.os }})
     runs-on: ${{ inputs.os }}
-    env:
-      # Unix-socket tests may skip themselves when a local sandbox denies IPC
-      # (EPERM/EACCES on bind) and this flag is unset. CI runners never
-      # sandbox IPC, so a bind failure here is a real failure: never skip.
-      BRAUSER_REQUIRE_IPC_TESTS: "1"
-      # A CI build is never rebuilt in place, so incremental data is dead
-      # weight in the cache. Line tables keep file:line in panics and
-      # backtraces but skip full debuginfo, which made linking the test
-      # binaries (and their PDBs on Windows) most of the cached build's cost.
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A PR checkout is its merge commit; depth 2 brings the base parent,
-          # whose test-timing baseline the timing check compares with
-          # (scripts/check-test-timing.mjs).
           fetch-depth: 2
       # Swatinem/rust-cache hashes the rustc version of every toolchain
       # `rustup toolchain list` finds installed, not just the one
@@ -101,9 +73,6 @@ jobs:
         with:
           key: ${{ inputs.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.11"
       # Tests make their temporary folders under TMP, and the SQLite tests
       # sync after every commit. A Windows runner's TMP is on C:, whose
       # flushes are far slower than the D: drive the checkout and `target`
@@ -115,7 +84,47 @@ jobs:
         shell: bash
         run: |
           printf 'TMP=%s\nTEMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
-      # Before the status check, which runs Node checks of AGENTS.md.
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Build Rust workspace
+        run: cargo build --locked --workspace --all-targets
+      - name: Run Rust tests
+        run: cargo test --locked --workspace
+        env:
+          # The full randomized host guard check (a shorter default keeps
+          # local runs quick; see host/src/config.rs).
+          BRAUSER_GUARD_PROPERTY_SEQUENCES: "2000"
+      - name: Check Rust lints
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Both cross-language checks need production Rust outputs from this job.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.14.0"
+          cache: npm
+      - name: Install TypeScript tooling
+        run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
+      - name: Build unpacked Chrome extension
+        run: npm run build:extension
+      - name: Check the Markdown neutralizer with real renderers
+        run: npm run test:markdown-neutralizer
+      - name: Compare adapter-template engines on generated cases
+        run: npm run test:adapter-diff -- --cases 5000
+
+  tooling:
+    name: Extension and developer tools (${{ inputs.os }})
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+      - name: Put temporary folders on the runner's work drive (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          printf 'TMP=%s\nTEMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "24.14.0"
@@ -133,20 +142,8 @@ jobs:
       - name: Test the queue tools and dev scripts
         if: inputs.dev_tools
         run: python -m unittest discover -s scripts/tests
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
-      - name: Build Rust workspace
-        run: cargo build --locked --workspace --all-targets
-      - name: Run Rust tests
-        run: cargo test --locked --workspace
-        env:
-          # The full randomized host guard check (a shorter default keeps
-          # local runs quick; see host/src/config.rs).
-          BRAUSER_GUARD_PROPERTY_SEQUENCES: "2000"
-      - name: Check Rust lints
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Install TypeScript tooling
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
       - name: Check starter family sources are generated
         run: node scripts/generate-starters.mjs --check
       - name: Check TypeScript types
@@ -155,41 +152,16 @@ jobs:
         run: npm run lint
       - name: Build unpacked Chrome extension
         run: npm run build:extension
-      # The shared adapter-template vectors, including the timed bounds cases,
-      # run in both engines: Rust in `cargo test`, TypeScript here.
       - name: Run extension worker tests
         run: npm run test:extension
-      # The axe and keyboard checks of the built pages run once, on Linux, in
-      # ci.yml's `Accessibility` job, so they never make a change need macOS.
-      # Renders the host neutralizer's corpus outputs with markdown-it,
-      # micromark (GFM) and marked and fails on any live element.
-      - name: Check the Markdown neutralizer with real renderers
-        run: npm run test:markdown-neutralizer
       - name: Run development script tests
         run: npm run test:scripts
-      # Uses the host built by "Build Rust workspace" and the extension build.
-      - name: Compare adapter-template engines on generated cases
-        run: npm run test:adapter-diff -- --cases 5000
-      # The fuzz crate's own compile check (brwr-nu0m) moved to ci.yml's
-      # "Fuzz targets compile" job, which runs on ubuntu for every code
-      # change instead of only here, where most PRs skip macOS entirely.
       - name: Audit npm lockfile
         run: npm audit --audit-level=high
 
   scripted:
-    name: Scripted dialogs and smoke (${{ inputs.os }})
+    name: Scripted dialogs (${{ inputs.os }})
     runs-on: ${{ inputs.os }}
-    env:
-      # Unix-socket tests may skip themselves when a local sandbox denies IPC
-      # (EPERM/EACCES on bind) and this flag is unset. CI runners never
-      # sandbox IPC, so a bind failure here is a real failure: never skip.
-      BRAUSER_REQUIRE_IPC_TESTS: "1"
-      # A CI build is never rebuilt in place, so incremental data is dead
-      # weight in the cache. Line tables keep file:line in panics and
-      # backtraces but skip full debuginfo, which made linking the test
-      # binaries (and their PDBs on Windows) most of the cached build's cost.
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Swatinem/rust-cache hashes the rustc version of every toolchain
@@ -235,26 +207,33 @@ jobs:
         run: cargo test --locked -p brauser --features scripted-dialogs --target-dir target/scripted-dialogs
       - name: Lint the scripted-dialogs test build
         run: cargo clippy --locked -p brauser --all-targets --features scripted-dialogs --target-dir target/scripted-dialogs -- -D warnings
-      # The rest of this job feeds only the macOS smoke; Windows has none.
+
+  smoke:
+    name: Headless smoke (${{ inputs.os }})
+    # The smoke exercises the Unix service from a disposable Chromium profile.
+    if: startsWith(inputs.os, 'macos-')
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
+      - name: Drop the runner image's own stable Rust toolchain
+        run: rustup toolchain uninstall stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Match the scripted job's key and restore the same dependencies.
+          shared-key: ${{ inputs.os }}-scripted
+          save-if: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: runner.os == 'macOS'
         with:
           node-version: "24.14.0"
           cache: npm
       - name: Install TypeScript tooling
-        if: runner.os == 'macOS'
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
       - name: Build unpacked Chrome extension
-        if: runner.os == 'macOS'
         run: npm run build:extension
-      # End-to-end run in headless Chrome (preinstalled on the runner image)
-      # against the scripted-dialogs host; nothing is shown on screen.
       - name: Build scripted-dialogs host
-        if: runner.os == 'macOS'
         run: cargo build --locked -p brauser --features scripted-dialogs --target-dir target/scripted-dialogs
       # macOS only: the smoke drives the Brauser service, which is Unix-only
       # (host/src/service/ is `#[cfg(unix)]`), through a LaunchAgent-free
       # spawn seam; Windows has no service to drive.
       - name: Run headless macOS smoke test
-        if: runner.os == 'macOS'
         run: npm run smoke:macos:headless

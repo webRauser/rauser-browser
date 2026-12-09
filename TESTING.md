@@ -135,21 +135,26 @@ Markdown cannot create images or unsafe links. The isolated macOS smoke also
 opens a summary written by a scripted run from the sidebar and checks its
 overview and source address through the real native host.
 
-Accessibility tests use axe-core through playwright-core against a real headless Chromium, launched through `scripts/a11y-browser.mjs` (`a11yBrowser(t)`; open pages with `browser.newContext()` then `context.newPage()`, because AxeBuilder rejects `browser.newPage()`). The packages are exact-pinned devDependencies (`playwright-core` 1.64.1, `@axe-core/playwright` 4.14.0, `axe-core` 4.14.0); nothing downloads a browser (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`). CI runs them once, in the ubuntu `Accessibility` job of `.github/workflows/ci.yml`, with `CHROME_PATH` set to the runner image's Google Chrome and `BRAUSER_REQUIRE_A11Y_TESTS=1`; they no longer run in the per-OS builds.
+Accessibility tests use axe-core through playwright-core against a real headless Chromium, launched through `scripts/a11y-browser.mjs`.
+Open pages with `browser.newContext()` and `context.newPage()` to use AxeBuilder.
+The exact-pinned packages (`playwright-core` 1.64.1, `@axe-core/playwright` 4.14.0, `axe-core` 4.14.0) use the installed browser.
+In `.github/workflows/ci.yml`, Linux runs the browser suite and the scripted-host shared Stash suite in parallel.
+Both require Chrome and set `BRAUSER_REQUIRE_A11Y_TESTS=1`.
 
 - **Which browser:** `CHROME_PATH`, else `/opt/browsers/chromium` on Linux (a stable symlink to Playwright's Chrome for Testing build on the worker VMs: 156.0.8078.4, revision chromium-1248), else the Google Chrome app on macOS. Launch flags are `headless` plus `--no-sandbox`, which is harmless where Chrome's own sandbox works.
 - **Codex sandbox:** Chromium cannot start inside Codex's workspace-write sandbox on Linux with any flags: its seccomp filter returns EPERM for `setsockopt` and `shutdown` on Unix socketpairs, and Chromium aborts at startup. That sandbox sets `CODEX_SANDBOX_NETWORK_DISABLED=1`. There the launcher tries Chromium once per test process (30-second bound); if it does not start, every browser test is skipped with a `blocked by sandbox:` reason and the run stays green, even with `BRAUSER_REQUIRE_A11Y_TESTS=1`. Cookie runs that exact command as its in-sandbox health check, so the sandbox must not read as a red suite; the unsandboxed commit gate runs it for real. If Chromium does start in the sandbox, the tests run.
 - **Outside the sandbox:** a launch failure fails the test. A missing browser skips, and `BRAUSER_REQUIRE_A11Y_TESTS=1` turns that skip into a failure, inside the sandbox or out. `scripts/tests/a11y-browser.test.mjs` covers both sides, including an end-to-end run with a stand-in browser that exits at once.
-- **Where they run for real:** CI's macOS job and the worker's unsandboxed commit gate (a `--test-cmd`). On a worker VM, install offline with `npm ci --offline --ignore-scripts` against the committed lockfile; `npm install --offline` fails in the sandbox because `~/.npm` is read-only there.
+- The Linux accessibility jobs and the worker's unsandboxed commit gate (a `--test-cmd`) require a working browser.
+  On a worker VM, use `npm ci --offline --ignore-scripts` against the committed lockfile.
 
 After `npm run build:extension`, run `npm run test:a11y`. Set
-`BRAUSER_REQUIRE_A11Y_TESTS=1` for an acceptance run; the macOS CI build and
-Cookie's external commit gate require it. The command uses Node's
+`BRAUSER_REQUIRE_A11Y_TESTS=1` for an acceptance run. The command uses Node's
 `--test-isolation=none` so a sandbox that cannot return child-process test
 output still reports each actual case, including browser skips or failures.
 The browser tests share no fake global DOM. Transport-only checks still run
 in the sandbox and validate the scripted host replies against the extension's
 wire guard.
+The keyboard tests for poll-driven worklog refresh use Playwright's clock to reach the scheduled poll and then assert the fixture requests, selections, and focus.
 
 `extension/tests/a11y/` opens the built HTML, CSS and JavaScript with a real
 headless browser. A Playwright route fulfills files from `extension/dist/`

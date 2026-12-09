@@ -65,8 +65,25 @@ test("the gate still requires Windows on every code change, macOS on main", { sk
   assert.equal(gate({ MACOS_NEEDED: "true", MACOS: "success" }), 0, "main push");
   assert.notEqual(gate({ MACOS_NEEDED: "true", MACOS: "skipped" }), 0);
   assert.notEqual(gate({ A11Y: "failure" }), 0);
+  assert.notEqual(gate({ A11Y: "skipped" }), 0);
   assert.equal(gate({ DOCS_ONLY: "true", DOCS: "success", A11Y: "skipped", FUZZ: "skipped", WINDOWS: "skipped" }), 0, "docs-only");
   assert.notEqual(gate({ PRIVACY: "failure" }), 0);
+});
+
+test("docs-only changes require successful docs checks and skipped code jobs", { skip: process.platform === "win32" && "bash -e semantics are checked on macOS and Linux" }, () => {
+  const docs = { DOCS_ONLY: "true", DOCS: "success", A11Y: "skipped", FUZZ: "skipped", WINDOWS: "skipped" };
+  for (const env of [{ DOCS: "failure" }, { DOCS: "cancelled" }, { A11Y: "success" }, { WINDOWS: "success" }]) {
+    assert.notEqual(gate({ ...docs, ...env }), 0, JSON.stringify(env));
+  }
+});
+
+test("both accessibility suites feed the gate, with the native build in the shared Stash job", () => {
+  const a11y = job("a11y");
+  assert.match(a11y, /suite: \[browser, shared-stash\]/);
+  assert.match(a11y, /Build the scripted host for the shared Stash check\n +if: matrix\.suite == 'shared-stash'/);
+  assert.match(a11y, /if: matrix\.suite == 'browser'\n +run: npm run test:a11y/);
+  assert.match(a11y, /if: matrix\.suite == 'shared-stash'\n +run: node --test extension\/tests\/a11y\/stash-shared-profiles\.test\.mjs/);
+  assert.match(job("build-gate"), /A11Y: \$\{\{ needs\.a11y\.result \}\}/);
 });
 
 test("the PR doctor's cron is hourly and every CI completion but a cancelled one wakes the keeper", () => {
