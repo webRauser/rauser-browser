@@ -954,6 +954,12 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }
       const gap = tasks.y - (form.y + form.height);
       assert.ok(gap >= 0 && gap <= 10, `unexpected gap below the composer: ${gap}px`);
       const before = await shellPositions(page);
+      const [nav, card, brand] = await Promise.all(
+        [".panel-nav", "#page-area", ".brand-mark"].map((selector) => page.locator(selector).boundingBox()),
+      );
+      assert.ok(nav && card && brand);
+      assert.equal(card.x, brand.x, "header and page share the same inset");
+      assert.ok(card.y - (nav.y + nav.height) <= 12, "the page card starts directly below the navigation");
       assert.equal(await page.locator("#task-options").isVisible(), false);
       assert.equal(await page.locator("#panel-activity").isVisible(), false);
       await assertFitsViewport(page);
@@ -981,7 +987,10 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }
         };
         chrome.tabs.onUpdated.fire(fixture.tab.id, { url: fixture.tab.url }, fixture.tab);
       });
-      await page.getByRole("button", { name: /Summarized.*Open saved summary/ }).waitFor();
+      const openSummary = page.locator("#page-actions").getByRole("button", { name: /Summarized.*Open saved summary/ });
+      await openSummary.waitFor();
+      const [title, action] = await Promise.all([page.locator("#page-title").boundingBox(), openSummary.boundingBox()]);
+      assert.ok(title && action && title.y + title.height <= action.y, "summary actions have their own row below the title");
       await page.locator("#page-summary-text").filter({ hasText: /approved a phased release/ }).waitFor();
       await page.locator("#artifact-measures-short").filter({ hasText: "4m focused · 2 opens" }).waitFor();
       assert.equal(await page.locator("#page-area").getByText("Release planning", { exact: true }).isVisible(), true);
