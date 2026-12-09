@@ -16,15 +16,20 @@
 
         </div>
         <span id="capture-pill" class="capture-pill" data-tone="off"><span class="pill-dot" aria-hidden="true"></span><span id="capture-pill-label">Capture off</span></span>
-        <button id="open-explorer" type="button" class="icon-button" aria-label="Open Artifact Explorer" title="Artifact Explorer">
-          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" class="icon"><g id="explorer-icon"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 15h7m-7 5h7"/></g></svg>
-        </button>
-        <button id="open-stash" type="button" class="icon-button" aria-label="Open Brauser Stash" title="Open Brauser Stash">
-          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" class="icon"><path id="stash-icon" d="M6 4h12v16l-6-4-6 4z"/></svg>
-        </button>
-        <button id="open-settings" type="button" class="icon-button" aria-label="Open {{APP_NAME}} settings" title="Settings">
-          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" class="icon"><g id="settings-icon"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></g></svg>
-        </button>
+        <div class="panel-header-actions">
+          <button id="open-explorer" type="button" class="icon-button" aria-label="Open Artifact Explorer" title="Artifact Explorer">
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" class="icon"><g id="explorer-icon"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 15h7m-7 5h7"/></g></svg>
+          </button>
+          <button id="open-stash" type="button" class="icon-button" aria-label="Open Brauser Stash" title="Open Brauser Stash">
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" class="icon"><path id="stash-icon" d="M6 4h12v16l-6-4-6 4z"/></svg>
+          </button>
+          <button id="open-document-workspace" type="button" class="icon-button" aria-label="Open Document Workspace" title="Document Workspace">
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" class="icon"><g id="document-workspace-icon"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m3-10h6m-6 4h4"/></g></svg>
+          </button>
+          <button id="open-settings" type="button" class="icon-button" aria-label="Open {{APP_NAME}} settings" title="Settings">
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" class="icon"><g id="settings-icon"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></g></svg>
+          </button>
+        </div>
       </header>
 
       <div class="panel-nav">
@@ -57,10 +62,7 @@
       </div>
 
       <section class="workspace-launch" aria-labelledby="workspace-launch-label">
-        <div class="workspace-launch-heading">
-          <h2 id="workspace-launch-label">Document Workspace</h2>
-          <button id="open-document-workspace" class="secondary" type="button" aria-label="Open Document Workspace">Open</button>
-        </div>
+        <h2 id="workspace-launch-label">Document Workspace</h2>
         <form id="new-document-view">
           <input id="document-view-query" type="text" aria-label="New View search phrase" placeholder="Enter a search phrase" maxlength="256" autocomplete="off" required />
           <button id="create-document-view" class="secondary" type="submit">Create View</button>
@@ -100,7 +102,7 @@
             </span>
           </button>
           <button id="management-document-workspace" class="card management-card" type="button">
-            <span class="management-icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m3-10h6m-6 4h4"/></svg></span>
+            <span class="management-icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="18" height="18"><use href="#document-workspace-icon"/></svg></span>
             <span class="management-copy">
               <span class="management-title">Document Workspace</span>
               <span class="management-description">Search local documents with saved Views.</span>

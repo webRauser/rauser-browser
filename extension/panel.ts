@@ -146,6 +146,7 @@ function showHostBuild(hostVersion: string): void {
 const settingsButton = element<HTMLButtonElement>("open-settings");
 const explorerButton = element<HTMLButtonElement>("open-explorer");
 const openStashButton = element<HTMLButtonElement>("open-stash");
+const openDocumentWorkspaceButton = element<HTMLButtonElement>("open-document-workspace");
 const managementDirectory = element<HTMLElement>("management-directory");
 const managementSettingsData = element("management-settings-data");
 const managementExplorerData = element("management-explorer-data");
@@ -3193,8 +3194,14 @@ function openStash(): void {
     show(`Could not open Brauser Stash: ${describe(error)}`, true);
   });
 }
+function openWorkspace(): void {
+  void openDocumentWorkspace(chrome).catch((error: unknown) => {
+    show(`Could not open Document Workspace: ${describe(error)}`, true);
+  });
+}
 explorerButton.addEventListener("click", openExplorer);
 openStashButton.addEventListener("click", openStash);
+openDocumentWorkspaceButton.addEventListener("click", openWorkspace);
 
 const newDocumentView = element<HTMLFormElement>("new-document-view");
 const documentViewQuery = element<HTMLInputElement>("document-view-query");
@@ -3205,11 +3212,6 @@ function workspaceLaunchFailed(error: unknown): void {
   workspaceLaunchStatus.hidden = false;
 }
 
-function openWorkspace(): void {
-  workspaceLaunchStatus.hidden = true;
-  void openDocumentWorkspace(chrome).catch(workspaceLaunchFailed);
-}
-element("open-document-workspace").addEventListener("click", openWorkspace);
 newDocumentView.addEventListener("submit", (event) => {
   event.preventDefault();
   if (createDocumentView.disabled) return;

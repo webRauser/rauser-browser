@@ -383,8 +383,13 @@ body.panel-page {
   border-bottom: 1px solid var(--line); background: var(--surface); box-shadow: var(--brauser-raised-shadow);
   position: sticky; top: 0; z-index: 2;
 }
-@media (max-width: 350px) {
+.panel-page .panel-header-actions { display: flex; align-items: center; gap: inherit; flex: none; }
+@media (max-width: 380px) {
   .panel-page header.panel-header { gap: 6px; padding-inline: 8px; }
+}
+@media (max-width: 350px) {
+  .panel-page header.panel-header { flex-wrap: wrap; }
+  .panel-page .panel-header-actions { flex-basis: 100%; justify-content: flex-end; }
 }
 .panel-page .brand-mark {
   width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; flex: none;
@@ -886,13 +891,13 @@ body.panel-page {
   border-radius: 10px;
   background: var(--brauser-surface);
 }
-.workspace-launch-heading, #new-document-view {
+.workspace-launch h2 { margin: 0; font-size: 12px; }
+#new-document-view {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  margin-block-start: 5px;
 }
-.workspace-launch-heading h2 { margin: 0; font-size: 12px; }
-#new-document-view { margin-block-start: 5px; }
 #document-view-query { flex: 1; min-inline-size: 0; width: 100%; }
 #new-document-view button { flex: none; }

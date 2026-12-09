@@ -47,6 +47,7 @@ The required CI gate still runs the complete accessibility suite.
 
 Use a temporary picker-approved home and knowledge base containing synthetic Markdown and owned summaries.
 Verify progressive results and the saved View round trip with an isolated Chrome profile.
+Reach the Document Workspace header button beside Artifact Explorer and Stash by keyboard at a narrow sidebar width.
 Cover literal body matches, source grouping, stale previews, a replaced folder, symlink skips and the encoded frame budget.
 The built-page browser test uses a simulated native response to hold a later batch while confirming that the first results are already usable.
 No test reads the user's live folders.
