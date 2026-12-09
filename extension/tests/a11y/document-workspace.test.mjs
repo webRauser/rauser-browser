@@ -434,6 +434,7 @@ test("Settings connects a URL and Workspace uses it independently of saved summa
 
   const workspace = await context.newPage();
   const slowProvider = Promise.withResolvers();
+  let unsupportedRequests = 0;
   let providerRequests = 0;
   await workspace.exposeFunction("fixtureNativeRequest", async (request) => {
     const envelope = { request_id: request.request_id, protocol_version: request.protocol_version };
@@ -441,6 +442,10 @@ test("Settings connects a URL and Workspace uses it independently of saved summa
     if (request.type === "search_knowledge_base") {
       assert.equal(request.expected_revision, provider.revision);
       assert.equal(request.query, "Aurora");
+      if (request.include_document_ids === true) {
+        unsupportedRequests++;
+        return { ...envelope, type: "error", code: "invalid_request", message: "invalid or unsupported request JSON" };
+      }
       providerRequests++;
       if (providerRequests === 2) return { ...envelope, type: "error", code: "service_unavailable", message: "Provider offline." };
       await slowProvider.promise;
@@ -470,10 +475,79 @@ test("Settings connects a URL and Workspace uses it independently of saved summa
   await workspace.getByText(/Knowledge-base search failed.*Provider offline/).waitFor();
   await workspace.getByRole("button", { name: /Independent summary/ }).waitFor();
   assert.equal(providerRequests, 2);
+  assert.equal(unsupportedRequests, 2);
 
   await region.getByRole("button", { name: "Use local folder" }).click();
   await region.getByText("Search uses the local knowledge base by default.").waitFor();
   assert.equal(await settings.evaluate(() => fixture.knowledgeSearch.url), null);
+});
+
+test("Workspace opens the selected API document on its search connection", async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  const delayed = holdReply();
+  t.after(() => {
+    delayed.release();
+    return browser.close();
+  });
+  const context = await shortlistContext(t, browser);
+  const ordinaryHost = shortlistHost();
+  const document = {
+    type: "workspace_document", body: "## Full report\n\n**Three stations passed.**\n\n![Hidden](https://example.test/pixel.png)",
+    source_url: null, truncated: false,
+  };
+  const source = "https://records.example.test/report";
+  let reads = 0;
+  const host = {
+    request(request, port, proofs) {
+      if (request.type === "get_knowledge_search") return { ...PROVIDER, url: "http://127.0.0.1:3000/search" };
+      if (request.type === "search_knowledge_base") {
+        assert.equal(request.include_document_ids, true);
+        return { type: "knowledge_search_results", limited: false, scan_id: SECOND, items: [
+          { id: 0, title: "Field report", snippet: "Short API excerpt.", url: source },
+          { id: 1, title: "Missing report", snippet: "Retain this <b>excerpt</b>.", url: null },
+        ] };
+      }
+      if (request.type === "read_workspace_document") {
+        assert.equal(request.scan_id, SECOND);
+        assert.equal(request.shortlist_profile_key, undefined);
+        if (request.id === 1) {
+          return { type: "error", code: "service_unavailable", message: "The Markdown file is unavailable." };
+        }
+        assert.equal(request.id, 0);
+        return reads++ === 0 ? delayed.hold(request, document) : document;
+      }
+      assert.equal(request.type, "search_document_workspace");
+      assert.equal(request.summaries_only, true);
+      return ordinaryHost.request(request, port, proofs);
+    },
+  };
+  const { page, calls } = await shortlistPage(t, context, host, FIRST, { seed: true });
+  const report = page.getByRole("button", { name: /Field report/ });
+  const preview = page.locator("#preview-document");
+  await report.waitFor();
+  assert.equal(calls.filter(({ request }) => request.type === "read_workspace_document").length, 0);
+  await report.click();
+  await delayed.observed;
+  await page.getByText("Loading document…").waitFor();
+  await page.getByRole("button", { name: /Missing report/ }).click();
+  await page.getByText("Full document unavailable. Showing the search excerpt.").waitFor();
+  delayed.release();
+  await waitForReply(page, "read_workspace_document", 2);
+  await preview.getByText("Retain this <b>excerpt</b>.").waitFor();
+  assert.equal(await preview.getByRole("heading", { name: "Full report" }).count(), 0);
+  assert.equal(await preview.locator("b").count(), 0);
+
+  await report.click();
+  await preview.getByRole("heading", { name: "Full report" }).waitFor();
+  assert.equal(await preview.locator("strong").textContent(), "Three stations passed.");
+  assert.equal(await preview.locator("img").count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Open source" }).getAttribute("href"), source);
+  assert.equal(await page.getByRole("button", { name: "Keep", exact: true }).count(), 0);
+  const providerPort = calls.find(({ request }) => request.type === "search_knowledge_base").port;
+  assert.notEqual(calls.find(({ request }) => request.type === "search_document_workspace").port, providerPort);
+  assert.deepEqual(calls.filter(({ request }) => request.type === "read_workspace_document")
+    .map(({ request, port }) => [request.id, port]), [[0, providerPort], [1, providerPort], [0, providerPort]]);
 });
 
 test("Shortlist keeps two sources from different Views and reopens them after tab closure", async (t) => {

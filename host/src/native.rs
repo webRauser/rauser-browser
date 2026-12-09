@@ -1155,7 +1155,7 @@ fn dispatch(
         }
         Request::GetKnowledgeSearch(value) => knowledge_search::get(config, value),
         Request::SetKnowledgeSearch(value) => knowledge_search::set(config, value),
-        Request::SearchKnowledgeBase(value) => knowledge_search::search(config, value),
+        Request::SearchKnowledgeBase(value) => workspace.search_provider(config, value),
         #[cfg(unix)]
         Request::StartRun(value) => start_run(value, config, context.service),
         #[cfg(unix)]

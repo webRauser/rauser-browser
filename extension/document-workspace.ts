@@ -488,42 +488,68 @@ function appendMatches(batch: DocumentWorkspaceBatch): void {
   }
 }
 
-function appendProviderMatch(hit: KnowledgeSearchHit, endpointHost: string): void {
-  const button = appendMatch("knowledge", hit, endpointHost);
-  providerRows.add(button);
-  button.addEventListener("click", () => {
-    if (showingShortlist || location.hash === SHORTLIST_HASH) return;
-    clearPreview(hit.snippet ? "Excerpt from the search API." : "This result has no excerpt.");
-    selectMatch(button, hit.title, endpointHost);
-    showSource(hit.url);
-    article.textContent = hit.snippet;
-    article.hidden = !hit.snippet;
-    article.closest(".reader-scroll")?.scrollTo(0, 0);
-  });
+async function previewProvider(hit: KnowledgeSearchHit, endpointHost: string, row: HTMLButtonElement,
+    client: HostClient, scanId?: string): Promise<void> {
+  if (showingShortlist || location.hash === SHORTLIST_HASH) return;
+  clearPreview(hit.snippet ? "Excerpt from the search API." : "This result has no excerpt.");
+  const generation = readGeneration;
+  selectMatch(row, hit.title, endpointHost);
+  showSource(hit.url);
+  article.textContent = hit.snippet;
+  article.hidden = !hit.snippet;
+  article.closest(".reader-scroll")?.scrollTo(0, 0);
+  if (!scanId || hit.id === undefined) return;
+
+  previewStatus.textContent = "Loading document…";
+  try {
+    const result = await client.call({
+      type: "read_workspace_document", protocol_version: PROTOCOL_VERSION, request_id: newRequestId(),
+      scan_id: scanId, id: hit.id,
+    }, "workspace_document");
+    if (viewReaderCurrent(generation)) showDocument(result.body, hit.url, result.truncated);
+  } catch {
+    if (viewReaderCurrent(generation)) {
+      previewStatus.textContent = hit.snippet ? "Full document unavailable. Showing the search excerpt." : "Full document unavailable.";
+    }
+  }
 }
 
 async function searchProvider(view: DocumentView, settings: KnowledgeSearchStatus, generation: number): Promise<void> {
   let client: HostClient | null = null;
+  let retainConnection = false;
   providerStatus.hidden = false;
   providerStatus.textContent = "Searching the knowledge-base API…";
   try {
-    client = new HostClient();
-    providerHost = client;
+    const host = new HostClient();
+    client = providerHost = host;
     const endpointHost = new URL(settings.url ?? "").host;
-    const response = await client.call({
+    const searchApi = (includeIds: boolean) => host.call({
       type: "search_knowledge_base", protocol_version: PROTOCOL_VERSION, request_id: newRequestId(),
       query: view.query, expected_revision: settings.revision,
+      ...(includeIds ? { include_document_ids: true } : {}),
     }, "knowledge_search_results");
+    const response = await searchApi(true).catch((error: unknown) => {
+      if (!unsupported(error) || generation !== searchGeneration) throw error;
+      return searchApi(false);
+    });
     if (generation !== searchGeneration) return;
-    for (const hit of response.items) appendProviderMatch(hit, endpointHost);
+    const scanId = response.scan_id;
+    for (const hit of response.items) {
+      const button = appendMatch("knowledge", hit, endpointHost);
+      providerRows.add(button);
+      button.addEventListener("click", () => { void previewProvider(hit, endpointHost, button, host, scanId); });
+    }
     const count = response.items.length;
     providerStatus.textContent = `${count} ${count === 1 ? "match" : "matches"} from ${endpointHost}.` +
       (response.limited ? " Showing the first 50 results." : "");
+    retainConnection = scanId !== undefined;
   } catch (error) {
     if (generation === searchGeneration) providerStatus.textContent = "Knowledge-base search failed. " + explain(error);
   } finally {
-    client?.disconnect();
-    if (providerHost === client) providerHost = null;
+    if (!retainConnection) {
+      client?.disconnect();
+      if (providerHost === client) providerHost = null;
+    }
   }
 }
 

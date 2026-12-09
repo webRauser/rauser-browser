@@ -13,7 +13,11 @@ fn selected(home: &Path, knowledge: Option<&Path>) -> ConfigStore {
     selected_at(home.join("config.toml"), home, knowledge)
 }
 
-fn selected_at(config_path: PathBuf, home: &Path, knowledge: Option<&Path>) -> ConfigStore {
+pub(super) fn selected_at(
+    config_path: PathBuf,
+    home: &Path,
+    knowledge: Option<&Path>,
+) -> ConfigStore {
     let mut config = ConfigStore::for_test(config_path);
     let snapshot = brauser_protocol::ConfigSnapshot {
         storage: Some(StorageConfig {

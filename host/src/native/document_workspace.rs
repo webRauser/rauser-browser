@@ -24,6 +24,7 @@ use crate::summary::{owned_summary, reader_content, summary_filename, summary_id
 use crate::vault::open_selected_root;
 use crate::vault::stash_search::{Inspection, Occupant, same_occupant};
 
+mod provider;
 mod shortlist;
 
 const BATCH_RESULTS: usize = 16;
@@ -39,6 +40,7 @@ const TITLE_LIMIT: usize = 240;
 #[derive(Default)]
 pub(super) struct Workspace {
     scan: Option<Scan>,
+    provider_scan: Option<provider::Scan>,
     proof: Option<shortlist::Proof>,
 }
 
@@ -118,6 +120,11 @@ impl Workspace {
             },
             None => None,
         };
+        if let Some(scan) = &self.provider_scan
+            && scan.id == request.scan_id
+        {
+            return scan.read(config, request);
+        }
         let Some(scan) = self.scan.as_ref().filter(|scan| scan.id == request.scan_id) else {
             return stale(id);
         };
@@ -604,19 +611,20 @@ impl Walk {
             self.dirs.push(Folder { path, entries });
         } else if kind.is_file() {
             let summary = name.ends_with(".summary.md");
-            let markdown = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
-                });
-            if (self.kind == Kind::Summary && summary) || (self.kind == Kind::Knowledge && markdown)
+            if (self.kind == Kind::Summary && summary)
+                || (self.kind == Kind::Knowledge && is_markdown(&path))
             {
                 return Ok(Some(path));
             }
         }
         Ok(None)
     }
+}
+
+fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
 }
 
 fn open_child(parent: &Dir, name: &str) -> io::Result<Dir> {

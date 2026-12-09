@@ -1,6 +1,6 @@
 use brauser_protocol::{
-    GetKnowledgeSearchRequest, KnowledgeSearchResults, KnowledgeSearchStatus, PROTOCOL_VERSION,
-    Response, SearchKnowledgeBaseRequest, SetKnowledgeSearchRequest,
+    GetKnowledgeSearchRequest, KnowledgeSearchStatus, PROTOCOL_VERSION, Response,
+    SetKnowledgeSearchRequest,
 };
 
 use super::error;
@@ -23,18 +23,6 @@ pub(super) fn set(config: &ConfigStore, request: SetKnowledgeSearchRequest) -> R
         request.allow_post.unwrap_or(false),
     ) {
         Ok((saved, title)) => status(request.request_id, &saved, title),
-        Err(Failure(code, message)) => error(&request.request_id, code, message),
-    }
-}
-
-pub(super) fn search(config: &ConfigStore, request: SearchKnowledgeBaseRequest) -> Response {
-    match Settings::search(config, &request.expected_revision, &request.query) {
-        Ok((items, limited)) => Response::KnowledgeSearchResults(KnowledgeSearchResults {
-            protocol_version: PROTOCOL_VERSION,
-            request_id: request.request_id,
-            items,
-            limited,
-        }),
         Err(Failure(code, message)) => error(&request.request_id, code, message),
     }
 }
