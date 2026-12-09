@@ -268,6 +268,66 @@ fn replacement_home_cannot_expose_managed_folders_as_knowledge_documents() {
 }
 
 #[test]
+fn knowledge_exclusions_distinguish_folders_and_follow_real_case_aliases() {
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path().join("home");
+    let managed = home.join(SUMMARIES_DIR);
+    let alternate = home.join("Summaries");
+    fs::create_dir_all(&managed).unwrap();
+    fs::write(managed.join("generated.md"), "Aurora managed content").unwrap();
+    let distinct = match fs::create_dir(&alternate) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+        Err(error) => panic!("could not observe fixture case behavior: {error}"),
+    };
+    if distinct {
+        fs::write(alternate.join("decision.md"), "Aurora user decision").unwrap();
+    }
+
+    // Exercise both an alternate spelling used as the entire KB and a
+    // path under a broader KB. The fixture volume determines which branch
+    // can run without modifying or mounting a volume.
+    let mut config = selected_at(fixture.path().join("config.toml"), &home, Some(&alternate));
+    assert_eq!(knowledge_exclusions(&config).0, !distinct);
+    let mut workspace = Workspace::default();
+    let mut response = batch(&mut workspace, &mut config, "Aurora", None);
+    let mut paths = Vec::new();
+    loop {
+        paths.extend(response.items.into_iter().map(|hit| hit.path));
+        if response.complete {
+            break;
+        }
+        response = batch(
+            &mut workspace,
+            &mut config,
+            "Aurora",
+            Some(response.scan_id),
+        );
+    }
+    if distinct {
+        assert_eq!(paths, ["decision.md"]);
+    } else {
+        assert!(paths.is_empty());
+    }
+
+    let root = Dir::open_ambient_dir(&home, ambient_authority()).unwrap();
+    let excluded = [PathBuf::from(SUMMARIES_DIR)];
+    assert!(knowledge_path_excluded(
+        &root,
+        &Path::new(SUMMARIES_DIR).join("generated.md"),
+        &excluded,
+    ));
+    assert_eq!(
+        knowledge_path_excluded(
+            &root,
+            &Path::new("Summaries").join("document.md"),
+            &excluded
+        ),
+        !distinct,
+    );
+}
+
+#[test]
 fn overlapping_knowledge_search_excludes_legacy_paths_awaiting_migration() {
     let fixture = tempfile::tempdir().unwrap();
     let kb = fixture.path().join("kb");

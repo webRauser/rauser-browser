@@ -9,7 +9,10 @@ use brauser_protocol::{
     PROTOCOL_VERSION, ReadWorkspaceDocumentRequest, Response, SearchDocumentWorkspaceRequest,
     WorkspaceDocument,
 };
-use cap_std::fs::{Dir, ReadDir};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, ReadDir},
+};
 use icu_casemap::CaseMapper;
 use sha2::{Digest, Sha256};
 
@@ -334,7 +337,9 @@ fn knowledge_exclusions(config: &ConfigStore) -> (bool, Vec<PathBuf>) {
     ] {
         let managed = home.join(name);
         whole |= strip_prefix(&kb, &managed).is_some();
-        if let Some(path) = strip_prefix(&managed, &kb) {
+        if let Some(path) = strip_prefix(&managed, &kb)
+            && !excluded.contains(&path)
+        {
             excluded.push(path);
         }
         if let (Some(kb), Ok(managed)) = (&canonical_kb, managed.canonicalize()) {
@@ -353,13 +358,63 @@ fn strip_prefix(path: &Path, base: &Path) -> Option<PathBuf> {
     if let Ok(relative) = path.strip_prefix(base) {
         return Some(relative.to_path_buf());
     }
-    // Use the application's caseless path comparison on platforms where
-    // the same checkout may be reachable under different spellings.
-    #[cfg(any(target_os = "macos", windows))]
-    if crate::config::lower_components(path).starts_with(&crate::config::lower_components(base)) {
-        return Some(path.components().skip(base.components().count()).collect());
+    if !path.is_absolute() || !base.is_absolute() {
+        return None;
     }
-    None
+    // Observe alternate spellings of the configured roots. The exact match
+    // above still reserves the configured namespace if a directory is gone.
+    let prefix = prefix_at_depth(path, base)?;
+    let actual = Dir::open_ambient_dir(prefix, ambient_authority()).ok()?;
+    let reserved = Dir::open_ambient_dir(base, ambient_authority()).ok()?;
+    if !same_directory(&actual, &reserved).ok()? {
+        return None;
+    }
+    path.strip_prefix(prefix).ok().map(Path::to_path_buf)
+}
+
+fn prefix_at_depth<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
+    let remaining = path
+        .components()
+        .count()
+        .checked_sub(base.components().count())?;
+    path.ancestors().nth(remaining)
+}
+
+/// Check a directory or a document path against the same reserved namespace.
+/// A different spelling counts only if both names open the same directory
+/// under the held knowledge root.
+fn knowledge_path_excluded(root: &Dir, path: &Path, excluded: &[PathBuf]) -> bool {
+    excluded.iter().any(|reserved| {
+        if path.starts_with(reserved) {
+            return true;
+        }
+        let Some(prefix) = prefix_at_depth(path, reserved) else {
+            return false;
+        };
+        let (Ok(actual), Ok(reserved)) = (relative_dir(root, prefix), relative_dir(root, reserved))
+        else {
+            return false;
+        };
+        same_directory(&actual, &reserved).unwrap_or(false)
+    })
+}
+
+fn same_directory(left: &Dir, right: &Dir) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::MetadataExt;
+        let left = left.dir_metadata()?;
+        let right = right.dir_metadata()?;
+        Ok(left.ino() != 0 && (left.dev(), left.ino()) == (right.dev(), right.ino()))
+    }
+    #[cfg(windows)]
+    {
+        let left = winapi_util::file::information(&left.try_clone()?.into_std_file())?;
+        let right = winapi_util::file::information(&right.try_clone()?.into_std_file())?;
+        Ok(left.file_index() != 0
+            && (left.volume_serial_number(), left.file_index())
+                == (right.volume_serial_number(), right.file_index()))
+    }
 }
 
 struct Scan {
@@ -539,11 +594,7 @@ impl Walk {
         let path = folder.path.join(name);
         let kind = entry.file_type()?;
         if kind.is_dir() && self.kind == Kind::Knowledge {
-            if excluded
-                .iter()
-                .any(|reserved| strip_prefix(&path, reserved).is_some())
-                || name == "node_modules"
-            {
+            if name == "node_modules" || knowledge_path_excluded(root, &path, excluded) {
                 return Ok(None);
             }
             if self.dirs.len() >= MAX_DEPTH {
