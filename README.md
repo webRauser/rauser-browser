@@ -23,7 +23,7 @@ These steps install the unpacked development build on Google Chrome Stable for m
    node scripts/register-dev-host.mjs YOUR_EXTENSION_ID "$(pwd)/target/debug/brauser"
    ```
 
-4. Click the Brauser toolbar icon to open the sidebar. In **Settings**, choose a **Home folder**. Brauser creates `notes/`, `logs/`, `artifacts/`, `summaries/`, and `later/` as needed. App settings and recovery files live in the OS application folders. [Folder layout and migration](DESIGN.md#61-folder-layout)
+4. Click the Brauser toolbar icon to open the sidebar. Open **Settings**, choose a **Home folder** on **Getting Started**, and select **Continue to Capture**. Brauser creates `notes/`, `logs/`, `artifacts/`, `summaries/`, and `later/` as needed. AI setup and a search API are optional. App settings and recovery files live in the OS application folders. [Folder layout and migration](DESIGN.md#61-folder-layout)
 5. Open an HTTP(S) page and type a note in **This page**. The note autosaves. To start tracking activity, choose **Capture Site**, review the proposed page rules and account scope, then save. Starter adapters cover tools such as Jira, Confluence, GitHub, and SharePoint. [Starter adapters and certification status](docs/adapters/README.md)
 
 ## Using Brauser
@@ -45,14 +45,14 @@ Notes work on HTTP(S) pages regardless of capture rules. Automatic activity capt
 Summaries and tasks run Codex or Claude Code with full access to your files under your normal login. Page content is untrusted input, and the selected working folder does not restrict what the agent can access. Use these features on pages you trust. [Agent invocation rules](DESIGN.md#45-agent-invocation-rules)
 
 1. Install and sign in to Codex or Claude Code on macOS. The Brauser service looks for the executable on its own `PATH`.
-2. Open **Settings → Summary harness** and click **Detect harnesses**. Select a harness and click **Test and use**. Brauser saves the choice after a successful test.
-3. Choose a **Knowledge base folder** if the agent should start in a folder other than your Brauser home. For optional harness-specific environment settings, use **Reveal agent.env in Finder**. Keep the file at mode `0600`. [Harness configuration](DESIGN.md#71-agent-harnesses)
+2. After choosing a home folder, open **Set up AI agent…** in **Getting Started** or go to **AI & summaries**. Click **Detect harnesses**, select a harness, and click **Test and use**. Brauser saves the choice after a successful test.
+3. In **Folders**, choose a **Knowledge base folder** if the agent should start in a different folder from your Brauser home. For optional harness-specific environment settings, use **Reveal agent.env in Finder** under **AI & summaries**. Keep the file at mode `0600`. [Harness configuration](DESIGN.md#71-agent-harnesses)
 
 ### Summarize a page
 
 On an HTTP(S) page, click **Summarize & log** or use **Summarize with Brauser** from the page's context menu. The run card shows progress and the result. Brauser writes the summary as Markdown under `summaries/`. Once the save succeeds, use **Open summary** to read it.
 
-In **Settings → Summary harness**, you can edit the summary vocabulary or enable **Automatic summaries** for recognized artifacts that have no summary. To personalize the language or emphasis, put a regular UTF-8 `SUMMARY_STYLE.md` file of up to 8,192 bytes in the Brauser home folder. [Summary behavior and storage](DESIGN.md#52-summaries)
+In **Settings → AI & summaries**, you can edit the summary vocabulary or enable **Automatic summaries** for recognized artifacts that have no summary. To personalize the language or emphasis, put a regular UTF-8 `SUMMARY_STYLE.md` file of up to 8,192 bytes in the Brauser home folder. [Summary behavior and storage](DESIGN.md#52-summaries)
 
 ### Run a task
 

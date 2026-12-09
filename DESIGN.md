@@ -1657,13 +1657,20 @@ tasks, retaining the task-record downgrade rules above.
 
 ### 5.8 Settings
 
-Settings opens on Capture with a section rail for Capture, Folders, AI & summaries, Tasks, and Diagnostics.
+The Settings rail starts with Getting Started, followed by Capture, Folders, AI & summaries, Tasks, and Diagnostics.
+On a bare Settings launch, a successful host read that confirms the home folder is missing opens Getting Started. A configured install and a configuration that needs repair open Capture.
+An explicit destination, navigation, or editing the site address while the host connects takes precedence over the first-run destination.
 Each section has a URL fragment and supports browser history.
 The worker accepts Settings messages from the extension's exact Settings resource with or without a fragment.
 Switching sections moves focus to the destination heading and keeps edits in the same page and config session.
 The two sidebar handoffs open the Capture editor and normalize the consumed link to the Capture fragment, including on Back navigation.
 An incoming draft waits for the current adapter edit to finish. It stays ready while the user is in another section and receives focus when they return to Capture.
 Users can switch sections during an operation and find its result when they return.
+
+Getting Started offers the home folder, optional AI agent setup, and the optional Document Workspace search API in that order.
+The three controls share their live form state, feedback, and configuration handlers with Folders and AI & summaries.
+The two optional forms open inline. Continue to Capture is available when a home folder is saved and only navigates to Capture.
+AI detection can run before folder selection. Testing and saving the agent still require a valid home folder.
 
 Capture shows the current state and its next action.
 The home-folder action uses the same native picker as Folders.
