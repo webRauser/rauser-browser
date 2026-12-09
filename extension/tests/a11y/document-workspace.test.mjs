@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { a11yBrowser } from "../../../scripts/a11y-browser.mjs";
-import { ORIGIN, PAGE_URL, activate, audit, enterPanelTab, focused, installChrome, routeFixturePages } from "./fixture.mjs";
+import { ORIGIN, PAGE_URL, activate, audit, browserFixture, enterPanelTab, focused, installChrome, routeFixturePages } from "./fixture.mjs";
 
 const FIRST = "00000000-0000-4000-8000-000000000001";
 const SECOND = "00000000-0000-4000-8000-000000000002";
@@ -143,6 +143,52 @@ test("saved Views open from the sidebar and stream both sources", async (t) => {
   await page.getByRole("button", { name: /Delta note/ }).waitFor();
   await page.locator("[data-theme-toggle]").click();
   await audit(t, page, "document-workspace/light");
+});
+
+test("a slow Workspace launch leaves a new draft focused and a short panel shows the full error", async (t) => {
+  const panel = await browserFixture(t, "panel", "configured", { viewport: { width: 280, height: 260 } });
+  if (!panel) return;
+  const trigger = panel.getByRole("button", { name: "Document Workspace", exact: true });
+  const workspaceMenu = panel.getByRole("region", { name: "Document Workspace" });
+  const query = workspaceMenu.getByRole("textbox", { name: "New View search phrase" });
+  const openWorkspace = workspaceMenu.getByRole("button", { name: "Open Workspace ↗" });
+  await activate(panel, trigger);
+  await panel.evaluate(() => {
+    const createTab = chrome.tabs.create;
+    chrome.tabs.create = (properties) => new Promise((resolve) => {
+      chrome.tabs.create = createTab;
+      fixture.finishWorkspaceLaunch = () => resolve(createTab(properties));
+    });
+  });
+  await openWorkspace.click();
+  await panel.waitForFunction(() => typeof fixture.finishWorkspaceLaunch === "function");
+  await query.fill("A new draft");
+  await panel.evaluate(async () => {
+    fixture.finishWorkspaceLaunch();
+    await new Promise(requestAnimationFrame);
+  });
+  assert.equal(await workspaceMenu.isVisible(), true, "a completed launch must leave the changed draft open");
+  assert.equal(await query.inputValue(), "A new draft");
+  await focused(panel, "#document-view-query");
+
+  await panel.evaluate(() => {
+    chrome.tabs.create = async () => {
+      throw new Error("The browser refused to open the Workspace tab. ".repeat(20) + "End of details.");
+    };
+  });
+  await openWorkspace.click();
+  await workspaceMenu.getByRole("status").filter({ hasText: "End of details." }).waitFor();
+  const geometry = await workspaceMenu.evaluate((menu) => {
+    menu.scrollTop = menu.scrollHeight;
+    return {
+      bottom: menu.getBoundingClientRect().bottom,
+      errorBottom: menu.querySelector('[role="status"]').getBoundingClientRect().bottom,
+      viewport: innerHeight,
+      scrolled: menu.scrollTop,
+    };
+  });
+  assert.ok(geometry.bottom <= geometry.viewport, JSON.stringify(geometry));
+  assert.ok(geometry.scrolled > 0 && geometry.errorBottom <= geometry.bottom, "the end of the error can scroll into view");
 });
 
 test("Settings connects a URL and Workspace uses it independently of saved summaries", async (t) => {

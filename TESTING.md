@@ -124,6 +124,7 @@ Existing keyboard flows continue through these disclosures to page inclusion, fo
 The layout checks measure the gap under the composer and confirm that Tasks shares the Options and Activity row.
 They check that the page card starts below the tab rail on the same inset as the header and that summary actions have a separate row below the title.
 The Document Workspace browser check opens its popover by keyboard on both views at 280 pixels, checks Escape focus return, and exercises Create View, Open Workspace, and an error followed by retry.
+A 280 × 260 case keeps the editor focused during a slow launch and verifies that a long launch error can scroll into view.
 The narrow footer must show the full Activity warning while Tasks shows a running count.
 All fixtures are synthetic; this does not establish which build Chrome has loaded or validate a live harness.
 

@@ -148,6 +148,7 @@ const explorerButton = element<HTMLButtonElement>("open-explorer");
 const openStashButton = element<HTMLButtonElement>("open-stash");
 const openDocumentWorkspaceButton = element<HTMLButtonElement>("open-document-workspace");
 const workspaceMenu = element("workspace-menu");
+const documentViewQuery = element<HTMLInputElement>("document-view-query");
 const workspaceOpenStatus = element("workspace-open-status");
 const workspaceLaunchStatus = element("workspace-launch-status");
 const managementDirectory = element<HTMLElement>("management-directory");
@@ -3198,10 +3199,11 @@ function openStash(): void {
   });
 }
 function openWorkspace(status = workspaceOpenStatus): void {
+  const draft = documentViewQuery.value;
   status.textContent = "";
   void openDocumentWorkspace(chrome)
     .then(() => {
-      if (status === workspaceLaunchStatus) workspaceMenu.hidePopover();
+      if (status === workspaceLaunchStatus && documentViewQuery.value === draft) workspaceMenu.hidePopover();
     })
     .catch((error: unknown) => {
       status.textContent = `Could not open Document Workspace: ${describe(error)}`;
@@ -3212,7 +3214,6 @@ openStashButton.addEventListener("click", openStash);
 openDocumentWorkspaceButton.addEventListener("click", () => openWorkspace(workspaceLaunchStatus));
 
 const newDocumentView = element<HTMLFormElement>("new-document-view");
-const documentViewQuery = element<HTMLInputElement>("document-view-query");
 const createDocumentView = element<HTMLButtonElement>("create-document-view");
 
 newDocumentView.addEventListener("submit", (event) => {
