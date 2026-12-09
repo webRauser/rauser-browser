@@ -3043,9 +3043,9 @@ replayButton.addEventListener("click", () => void replayVisits());
 discardButton.addEventListener("click", () => void discardPendingVisits());
 dismissButton.addEventListener("click", () => void dismissNotices());
 pageTitle.addEventListener("focus", () => pageTitle.classList.add("expanded"));
-// Keep the action row in place when focus moves from the title to a button.
-pageArea.addEventListener("focusout", (event) => {
-  if (!pageArea.contains(event.relatedTarget as Node | null)) pageTitle.classList.remove("expanded");
+// Keep buttons and disclosures in place while focus moves within the scrolling view.
+pageView.addEventListener("focusout", (event) => {
+  if (!pageView.contains(event.relatedTarget as Node | null)) pageTitle.classList.remove("expanded");
 });
 noteBody.addEventListener("focus", () => noteBody.scrollIntoView({ block: "nearest" }));
 noteBody.addEventListener("input", () => notes.edited());

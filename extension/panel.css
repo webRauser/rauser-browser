@@ -448,11 +448,10 @@ body.panel-page {
   overflow: hidden; overflow-wrap: anywhere;
 }
 .panel-page .page-title.expanded { -webkit-line-clamp: unset; line-clamp: unset; }
-.panel-page .page-description:not(:has(> :not([hidden], :empty))),
 .panel-page .page-metadata:not(:has(> :not(:empty))) {
   display: none;
 }
-.panel-page .page-description { min-width: 0; overflow: hidden; }
+.panel-page .page-description { display: contents; }
 .panel-page .page-summary-text, .panel-page .page-description > p {
   margin: 0; font-size: 14px; line-height: 20px;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4;
@@ -460,7 +459,11 @@ body.panel-page {
 }
 .panel-page .page-description:has(#page-summary:not([hidden])) .artifact-status:not([data-state="unavailable"]) { display: none; }
 .panel-page .page-description:has(#page-summary:not([hidden])) .artifact-status[data-state="unavailable"] {
-  margin-top: 4px; font-size: 12px; -webkit-line-clamp: 2; line-clamp: 2;
+  font-size: 12px; -webkit-line-clamp: 2; line-clamp: 2;
+}
+/* Keep the empty live region mounted without reserving a grid row. */
+.panel-page #artifact-status:empty {
+  position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
 }
 .panel-page .page-metadata { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
 .panel-page #page-summary-chips { flex-basis: 100%; min-width: 0; gap: 4px; }

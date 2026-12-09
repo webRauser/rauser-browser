@@ -945,7 +945,9 @@ test("the narrow panel keeps page details legible and reachable by keyboard", as
   await activate(page, title, null);
   const expanded = await title.boundingBox();
   assert.ok(clamped && expanded && expanded.height > clamped.height, "keyboard focus reveals the full title");
-  // The action must stay under the pointer as focus moves off the expanded title.
+  // Controls inside and below the card must stay put as focus moves off the title.
+  await page.locator("#site-options > summary").click();
+  assert.equal(await page.locator("#site-options[open]").count(), 1);
   await page.getByRole("button", { name: "Read summary" }).click();
   const reader = page.getByRole("dialog");
   await reader.getByRole("heading", { name: "Key points" }).waitFor();
@@ -1050,6 +1052,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 420, height: 800 }
         chrome.tabs.onUpdated.fire(fixture.tab.id, { url: fixture.tab.url }, fixture.tab);
       });
       await page.locator("#page-unusable").waitFor();
+      await page.locator("#artifact-status:empty[role=status]").waitFor();
       assert.equal(await page.locator("#page-summary-open").isVisible(), false);
       assert.equal(await page.locator("#page-actions").isVisible(), false);
       assert.equal(await page.locator("#page-note").isVisible(), false);
