@@ -838,9 +838,12 @@ body.panel-page {
   border-radius: 14px; box-shadow: var(--brauser-overlay-shadow); font-size: 12px;
 }
 .panel-page .panel-popover::backdrop { background: transparent; }
-.panel-page #workspace-menu {
-  top: 90px; top: calc(anchor(--panel-nav bottom, 84px) + 6px); bottom: 8px;
-  height: fit-content; max-height: stretch;
+.panel-page #workspace-menu { bottom: 8px; }
+@supports (top: anchor(--panel-nav bottom)) and (max-height: stretch) {
+  .panel-page #workspace-menu {
+    top: calc(anchor(--panel-nav bottom) + 6px);
+    height: fit-content; max-height: stretch;
+  }
 }
 .panel-page #new-document-view { display: flex; align-items: center; gap: 6px; }
 .panel-page #document-view-query { flex: 1; min-width: 0; }
