@@ -1133,7 +1133,7 @@ The first changed pin creates a home-bound `stash-pins.owner` marker and a host-
 A View is a saved search phrase.
 The sidebar's **Create View** saves the phrase in local extension storage and opens the dedicated workspace with that View selected.
 Submitting the same trimmed phrase again reuses the saved View, including simple letter-case differences.
-The sidebar's **Open** action brings up the workspace and its **Saved View** chooser.
+The **Document Workspace** button beside **Artifact Explorer** and **Stash** in the sidebar header opens the workspace and its **Saved View** chooser.
 The tab URL stores a random View ID and does not carry the phrase.
 
 By default, the native host searches UTF-8 Markdown in the picker-approved knowledge base and owned summaries under the picker-approved Brauser home.
@@ -1494,7 +1494,9 @@ A status-only refresh keeps a focused link in the retained list.
 
 Recent replaces only the scrolling content with filters, metadata-rich artifact rows and the worklog.
 Options contains secondary task and focus controls; Activity contains notices, run controls and capture housekeeping.
-The header opens Artifact Explorer and Brauser Stash in the browser. Related-page search remains planned.
+The header opens Artifact Explorer, Brauser Stash, and Document Workspace in the browser.
+On narrow sidebars the header buttons stay together on their own row.
+Related-page search remains planned.
 
 
 The Recent tab (M1.5a, §5.1) lists artifacts by day, with a type filter, a title filter, and a Worklog view with Copy. Opening Recent before the native host connects shows "Waiting for the host…" for both lists and worklog, with Copy disabled; as soon as the host configuration arrives, the visible view loads automatically without a second tab click or duplicate requests; it does not wait for the worker's capture policy to install, and still loads if that installation fails. If no home folder is chosen, both areas instead point to setup in settings and Copy stays disabled.
