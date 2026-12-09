@@ -134,6 +134,11 @@
 }
 .settings-feedback:has(.settings-notice.warning) { border-color: var(--brauser-warning-border); }
 .settings-notice { margin: 0; padding: 0; background: transparent; border: 0; box-shadow: none; }
+#settings-global-status:not(:empty) ~ #status:not(:empty) {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--brauser-edge);
+}
 #settings-connection-actions { margin-top: 10px; }
 
 .settings-card, .settings-page .adapter-editor {

@@ -53,14 +53,17 @@ test("Settings sections have history, keyboard focus, and a single live draft", 
 });
 
 for (const handoff of ["draft", "adapter-review"]) {
-  test(`The ${handoff} link opens a visible capture editor and consumes the handoff`, async (t) => {
-    const draft = draftHandoff("settings-fixture", settingsAdapter.origin, [settingsAdapter], [], [], Date.now());
+  const settingsHandoffFixture = (draftId) => {
+    const draft = draftHandoff(draftId, settingsAdapter.origin, [settingsAdapter], [], [], Date.now());
     const review = { adapter: [settingsAdapter.origin, settingsAdapter.type, settingsAdapter.id], rule: null };
-    const hash = handoff === "draft" ? `#draft=${draft.id}` : `#adapter-review=${encodeURIComponent(JSON.stringify(review))}`;
-    const page = await browserFixture(t, "options", "configured", {
-      hash, config: { adapters: { format: 1, artifacts: [settingsAdapter] } },
+    return {
+      hash: handoff === "draft" ? `#draft=${draft.id}` : `#adapter-review=${encodeURIComponent(JSON.stringify(review))}`,
+      config: { adapters: { format: 1, artifacts: [settingsAdapter] } },
       sessionStorageSeed: { [handoffKey(draft.id)]: draft },
-    });
+    };
+  };
+  test(`The ${handoff} link opens a visible capture editor and consumes the handoff`, async (t) => {
+    const page = await browserFixture(t, "options", "configured", settingsHandoffFixture("settings-fixture"));
     if (!page) return;
     await focused(page, "#adapter-editor-heading");
     assert.equal(await page.locator('#settings-link-capture[aria-current="page"]').count(), 1);
@@ -71,6 +74,24 @@ for (const handoff of ["draft", "adapter-review"]) {
     await page.reload();
     await page.locator("#new-adapter:enabled").waitFor();
     assert.equal(await page.locator("#adapter-editor").isVisible(), false);
+  });
+
+  test(`The ${handoff} link survives section navigation before the host connects`, async (t) => {
+    const page = await browserFixture(t, "options", "configured", {
+      ...settingsHandoffFixture("settings-startup"), holdHello: true,
+    });
+    if (!page) return;
+    await page.waitForFunction(() => typeof fixture.releaseHello === "function");
+    await activate(page, "#settings-link-folders");
+    await page.locator("#settings-folders-heading").waitFor();
+    await page.evaluate(() => fixture.releaseHello());
+    await page.locator("#adapter-editor:not([hidden])").waitFor({ state: "attached" });
+    assert.equal(new URL(page.url()).hash, "#folders");
+    await focused(page, "#settings-folders-heading");
+    await activate(page, "#settings-link-capture");
+    await page.locator("#adapter-editor-heading").waitFor();
+    await focused(page, "#adapter-editor-heading");
+    assert.equal(await page.evaluate(() => fixture.requests.some(({ type }) => type === "update_config")), false);
   });
 }
 
@@ -122,6 +143,34 @@ test("Diagnostics keeps a delayed maintenance conflict beside its action", async
   await activate(page, "#settings-link-diagnostics");
   await page.locator("#maintenance-status").filter({ hasText: /unowned path conflict.*artifacts\/work\/item\.md/ }).waitFor();
   assert.equal(await page.locator("#refresh-artifacts").isEnabled(), true);
+});
+
+test("A folder repair result stays visible alongside the host configuration warning", async (t) => {
+  const page = await browserFixture(t, "options", "folder-repair");
+  if (!page) return;
+  await page.locator("#settings-global-status").filter({ hasText: "Fixture home folder needs repair" }).waitFor();
+  await activate(page, "#choose-capture-folder");
+  await page.locator("#status").filter({ hasText: "Folder selection was canceled" }).waitFor();
+  assert.equal(await page.locator("#settings-global-status").isVisible(), true);
+});
+
+test("Moving a capture rule keeps its details and keyboard position", async (t) => {
+  const adapters = [settingsAdapter, {
+    ...settingsAdapter, type: "work.note", match: [{ path: "/notes/{id:int}" }], id: "work.note:{host}/{id}",
+  }, {
+    ...settingsAdapter, type: "work.record", match: [{ path: "/records/{id:int}" }], id: "work.record:{host}/{id}",
+  }];
+  const page = await browserFixture(t, "options", "configured", { config: { adapters: { format: 1, artifacts: adapters } } });
+  if (!page) return;
+  const cards = page.locator("#adapter-list .adapter-card");
+  const item = cards.filter({ has: page.getByRole("heading", { name: settingsAdapter.type, exact: true }) });
+  await activate(page, item.getByText("Rule details", { exact: true }));
+  const moveLater = item.getByRole("button", { name: "Move down" });
+  await activate(page, moveLater);
+  await page.waitForFunction(() => fixture.config.adapters.artifacts[1]?.type === "work.item" &&
+    document.activeElement?.dataset.offset === "1");
+  assert.equal(await item.locator("details[open]").count(), 1);
+  assert.equal(await cards.nth(1).getByRole("heading").textContent(), settingsAdapter.type);
 });
 
 test("Paused capture keeps the resume action and invalid rules require confirmation before reset", async (t) => {

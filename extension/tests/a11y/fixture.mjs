@@ -43,7 +43,7 @@ export function explorerArtifact(n, overrides = {}) {
 }
 
 // Serialized into the browser before any product module executes.
-export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Work item", summary = null, outboundLinks, taskFolders = [], workerStatus = {}, explorerItems = [], bridge = false, config = {}, sessionStorageSeed = {}, holdSessionKey }) {
+export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Work item", summary = null, outboundLinks, taskFolders = [], workerStatus = {}, explorerItems = [], bridge = false, config = {}, sessionStorageSeed = {}, holdSessionKey, holdHello = false }) {
   const event = () => {
     const listeners = [];
     return { addListener: (listener) => listeners.push(listener), fire: (...args) => listeners.forEach((listener) => listener(...args)) };
@@ -113,7 +113,8 @@ export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Wor
       }
       case "list_task_folders": return { type: "task_folders_listed", revision: "1", folders: taskFolders };
       case "get_config": return {
-        type: "config_result", revision: fixture.revision, config: fixture.config, config_issue: null,
+        type: "config_result", revision: fixture.revision, config: fixture.config,
+        config_issue: state === "folder-repair" ? "Fixture home folder needs repair." : null,
         agent_status: { state: configured ? "ready" : "not_set_up", harness_version: configured ? "1.0" : null, message: null },
         adapter_issue: fixture.adapterIssue, adapter_warnings: [], adopted_state: { issue: null, revision: "missing", warnings: [], full: false },
       };
@@ -317,7 +318,7 @@ export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Wor
             );
             return;
           }
-          setTimeout(() => {
+          const respond = () => {
             if (fixture.state === "disconnected") {
               chrome.runtime.lastError = { message: "Fixture native host unavailable." };
               port.onDisconnect.fire();
@@ -328,7 +329,9 @@ export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Wor
               ? { type: "error", code: "invalid_config", message: "Fixture settings need repair." }
               : reply(request);
             port.onMessage.fire(structuredClone({ ...response, request_id: request.request_id, protocol_version: request.protocol_version }));
-          }, 0);
+          };
+          if (holdHello && request.type === "hello" && !fixture.releaseHello) fixture.releaseHello = respond;
+          else setTimeout(respond, 0);
         };
         fixture.ports.push(port);
         return port;
@@ -426,9 +429,9 @@ export async function browserFixture(t, pageName, state = "configured", options 
   page.setDefaultTimeout(10_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(installChrome, { pageName, state, runs: options.runs ?? [task(1), task(2, "failed"), task(3, "canceled")], pageUrl: PAGE_URL, pageTitle: options.pageTitle, summary: options.summary ?? null, outboundLinks: options.outboundLinks, taskFolders: options.taskFolders ?? [], workerStatus: options.workerStatus ?? {}, explorerItems: options.explorerItems ?? Array.from({ length: 9 }, (_, n) => explorerArtifact(n + 1)), config: options.config, sessionStorageSeed: options.sessionStorageSeed, holdSessionKey: options.holdSessionKey });
+  await page.addInitScript(installChrome, { pageName, state, runs: options.runs ?? [task(1), task(2, "failed"), task(3, "canceled")], pageUrl: PAGE_URL, pageTitle: options.pageTitle, summary: options.summary ?? null, outboundLinks: options.outboundLinks, taskFolders: options.taskFolders ?? [], workerStatus: options.workerStatus ?? {}, explorerItems: options.explorerItems ?? Array.from({ length: 9 }, (_, n) => explorerArtifact(n + 1)), config: options.config, sessionStorageSeed: options.sessionStorageSeed, holdSessionKey: options.holdSessionKey, holdHello: options.holdHello });
   await page.goto(`${ORIGIN}/${pageName}.html${options.hash ?? ""}`);
-  const status = page.locator(pageName === "explorer" ? "#explorer-status" : pageName === "tasks" ? "#tasks-status" : "#status");
+  const status = page.locator({ explorer: "#explorer-status", tasks: "#tasks-status", options: "#settings-global-status" }[pageName] ?? "#status");
   if (pageName === "panel" && (state === "disconnected" || state === "error")) {
     await page.locator("#notice-activity-label").filter({ hasText: state === "disconnected" ? /unavailable/ : /settings|repair/ }).waitFor({ state: "attached" });
     await activate(page, "#notice-activity-label");
@@ -443,7 +446,7 @@ export async function browserFixture(t, pageName, state = "configured", options 
     if (state !== "setup" && (options.explorerItems?.length ?? 9) > 0) await page.locator("#explorer-detail h2").waitFor();
   } else if (pageName === "panel") {
     await page.locator(state === "setup" ? "#setup-warning" : "#note-body:enabled").waitFor();
-  } else await page.locator("#choose-folder:enabled").waitFor({ state: "attached" });
+  } else if (!options.holdHello) await page.locator("#choose-folder:enabled").waitFor({ state: "attached" });
   t.after(() => {
     assert.deepEqual(errors, [], "product modules must execute without browser errors");
   });

@@ -8,7 +8,6 @@ import { taskNotificationSettings } from "./task-notification-settings.js";
 import {
   ConfigSession,
   capturePaused,
-  captureStateText,
   describe,
   element,
   siteOrigins,
@@ -77,10 +76,12 @@ taskNotificationSettings(chrome, element<HTMLButtonElement>("task-notifications-
   element<HTMLElement>("task-notifications-state"));
 
 const status = element<HTMLDivElement>("status");
+const globalStatus = element<HTMLDivElement>("settings-global-status");
 const buildId = element<HTMLSpanElement>("build-id");
 const hostBuild = element<HTMLSpanElement>("host-build");
 
 let hostVersion: string | null = null;
+const launchFragment = location.hash;
 
 const settingsSections = ["capture", "folders", "ai", "tasks", "diagnostics"] as const;
 type SettingsSection = typeof settingsSections[number];
@@ -108,8 +109,8 @@ function showSettingsSection(moveFocus = false): void {
     return;
   }
   if (moveFocus) {
-    if (selected === "capture" && revealDraftOnCapture) {
-      revealDraftOnCapture = false;
+    if (selected === "capture" && revealEditorOnCapture) {
+      revealEditorOnCapture = false;
       focusAdapterEditor();
       return;
     }
@@ -220,7 +221,7 @@ type AdapterEdit =
 
 let adapterEdit: AdapterEdit | null = null;
 let adapterOpener: HTMLElement | null = null;
-let revealDraftOnCapture = false;
+let revealEditorOnCapture = false;
 // Until the user types in a family's scope field, its typed text follows the
 // configured scope values for that origin (as GitHub's organization field
 // always has). Keyed by origin, since two scoped origins can sit in the
@@ -274,10 +275,12 @@ session.host.onHostExit(() => {
 harnessWarning.textContent = SETUP_WARNING;
 
 function renderFeedback(): void {
-  const feedback = settingsFeedback.get("all") ?? settingsFeedback.get(currentSettingsSection());
-  const text = feedback?.message ?? "";
-  if (status.textContent !== text) status.textContent = text;
-  status.classList.toggle("warning", feedback?.warning === true);
+  for (const [target, section] of [[globalStatus, "all"], [status, currentSettingsSection()]] as const) {
+    const feedback = settingsFeedback.get(section);
+    const text = feedback?.message ?? "";
+    if (target.textContent !== text) target.textContent = text;
+    target.classList.toggle("warning", feedback?.warning === true);
+  }
 }
 
 function show(section: SettingsSection | "all", message: string, warning = false): void {
@@ -808,6 +811,8 @@ function renderAdapters(): void {
     stripConflicts.append(notice);
   }
 
+  const openRules = new Set(Array.from(adapterList.querySelectorAll<HTMLDetailsElement>("details"))
+    .filter((details) => details.open).map((details) => details.dataset.adapterIdentity));
   adapterList.replaceChildren();
   adapterRules.hidden = adapters.length === 0;
   adapters.forEach((adapter, index) => {
@@ -821,6 +826,11 @@ function renderAdapters(): void {
     addText(name, "p", scopeDescription(adapter), "setting-help");
     row.append(name);
     const details = document.createElement("details");
+    const identity = adapterIdentity(adapter);
+    if (identity) {
+      details.dataset.adapterIdentity = identity;
+      details.open = openRules.has(identity);
+    }
     addText(details, "summary", "Rule details");
     addText(details, "p", `ID ${textValue(adapter.id, "missing")}`, "settings-origin");
     const rules = document.createElement("ul");
@@ -857,13 +867,14 @@ function renderAdapters(): void {
       move.type = "button";
       move.className = "secondary";
       move.textContent = label;
+      move.dataset.offset = String(offset);
       const held = moveHeldByContainer(adapters, index, index + offset);
       move.dataset.boundary = String(index + offset < 0 || index + offset >= adapters.length || held);
       if (held) {
         move.title = heldMoveText(adapters, index, index + offset);
         addText(details, "p", `${label}: ${move.title}`, "setting-help");
       }
-      move.addEventListener("click", () => void moveAdapter(index, offset));
+      move.addEventListener("click", () => void moveAdapter(index, offset, document.activeElement === move));
       ruleActions.append(move);
     }
     const remove = document.createElement("button");
@@ -1182,7 +1193,7 @@ function openAdapterEditor(
   adapterPreviewTitle.value = "";
   refreshAdapterEditor();
   if (captureVisible) focusAdapterEditor();
-  else if (edit.kind === "draft") revealDraftOnCapture = true;
+  else revealEditorOnCapture = true;
 }
 
 function focusAdapterEditor(): void {
@@ -1293,10 +1304,9 @@ function adapterReviewHandoff(hash: string): { identity: string; rule: AdapterRu
  * Only an existing review opens: the current starter update when the rule is
  * part of it, a one-rule starter addition, or Edit and preview. Nothing saves
  * until the editor's Save. The hash is cleared so a reload does not reopen. */
-function openHandedOffAdapterReview(): void {
-  const hash = typeof location === "undefined" ? "" : location.hash;
+function openHandedOffAdapterReview(hash: string): void {
   if (!hash.startsWith("#adapter-review=")) return;
-  if (typeof history !== "undefined") history.replaceState(null, "", "#capture");
+  if (location.hash === hash && typeof history !== "undefined") history.replaceState(null, "", "#capture");
   const handoff = adapterReviewHandoff(hash);
   if (!handoff || busy || !session.config) return;
   const index = session.config.adapters.artifacts.findIndex((adapter) => adapterIdentity(adapter) === handoff.identity);
@@ -1328,7 +1338,7 @@ function focusAdapterOpener(opener: HTMLElement | null): void {
 
 function closeAdapterEditor(): void {
   adapterEdit = null;
-  revealDraftOnCapture = false;
+  revealEditorOnCapture = false;
   adapterEditor.hidden = true;
   siteBundleReview.hidden = true;
   siteBundleReview.replaceChildren();
@@ -1504,8 +1514,7 @@ async function saveDraftedAdapters(
 /** Open the adapter editor on a draft the side panel handed off in
  * `#draft=<id>`. The entry is read once and deleted; an expired one is
  * ignored. */
-async function openHandedOffDraft(): Promise<void> {
-  const hash = location.hash;
+async function openHandedOffDraft(hash: string): Promise<void> {
   const match = /^#draft=([A-Za-z0-9-]{1,64})$/.exec(hash);
   if (!match) return;
   let entry: DraftHandoff | null;
@@ -1520,7 +1529,7 @@ async function openHandedOffDraft(): Promise<void> {
     showCapture("This Capture Site draft expired or was already opened. Open Capture Site on the page again.", true);
     return;
   }
-  if (busy || !session.config) return;
+  if (!session.config) return;
   // An empty draft starts from a template; every rule in it is the user's.
   const adapters = entry.adapters.length ? entry.adapters : [newAdapter(entry.origin)];
   openAdapterEditor({ kind: "draft", handoff: entry }, adapters,
@@ -1584,7 +1593,7 @@ async function stopStripping(entry: string): Promise<void> {
       ...session.config!,
       strip_params: session.config!.strip_params.filter((value) => value !== entry),
     }, null));
-    showCapture(`${captureStateText(session.config!)} ${APP_NAME} no longer strips ${entry} from stored addresses.`);
+    showCapture(`${APP_NAME} no longer strips ${entry} from stored addresses.`);
   } catch (error) {
     showCapture(`Could not stop stripping ${entry}: ${describe(error)}`, true);
     if (error instanceof HostError && error.code === "conflict") await reloadConfig().catch(() => undefined);
@@ -1594,7 +1603,7 @@ async function stopStripping(entry: string): Promise<void> {
   }
 }
 
-async function moveAdapter(index: number, offset: -1 | 1): Promise<void> {
+async function moveAdapter(index: number, offset: -1 | 1, restoreFocus: boolean): Promise<void> {
   const config = session.config;
   const target = index + offset;
   if (!config || busy || target < 0 || target >= config.adapters.artifacts.length) return;
@@ -1604,10 +1613,15 @@ async function moveAdapter(index: number, offset: -1 | 1): Promise<void> {
   }
   const artifacts = [...config.adapters.artifacts];
   const current = artifacts[index]!;
+  const identity = adapterIdentity(current);
   artifacts[index] = artifacts[target]!;
   artifacts[target] = current;
   await saveAdapterDocument({ format: 1, artifacts },
     `${adapterLabel(current, index)} moved ${offset < 0 ? "earlier" : "later"} in match precedence.`);
+  if (!restoreFocus || !identity || currentSettingsSection() !== "capture" || document.activeElement !== document.body) return;
+  const details = Array.from(adapterList.querySelectorAll<HTMLDetailsElement>("details"))
+    .find((entry) => entry.dataset.adapterIdentity === identity);
+  (details?.querySelector<HTMLButtonElement>(`button[data-offset="${offset}"]:enabled`) ?? details?.querySelector("summary"))?.focus();
 }
 
 function renderConfig(): void {
@@ -1873,7 +1887,7 @@ async function pauseCapture(): Promise<void> {
   updateControls();
   try {
     await session.pauseCapture();
-    showCapture("Capture paused. Pending capture records cleared.");
+    showCapture("Cleared pending capture records.");
   } catch (error) {
     showCapture(`Could not pause capture: ${describe(error)}`, true);
   } finally {
@@ -2225,11 +2239,11 @@ void (async () => {
       else showLoadFailure(`Could not load settings: ${describe(error).replace(/\.$/, "")}. Reload this page to try again.`);
     }
   } finally {
-    busy = false;
     await session.refreshStatus().catch(() => undefined);
+    busy = false;
     updateControls();
   }
-  if (session.connected) await openHandedOffDraft();
-  if (session.connected) openHandedOffAdapterReview();
+  if (session.connected) openHandedOffAdapterReview(launchFragment);
+  if (session.connected) await openHandedOffDraft(launchFragment);
   if (session.connected) await refreshAgentEnv();
 })();

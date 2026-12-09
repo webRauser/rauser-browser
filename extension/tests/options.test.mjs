@@ -158,7 +158,8 @@ function install({
   for (const id of ["settings-skip", "settings-content", "reload-settings", "settings-connection-actions",
     "choose-capture-folder", "focus-site-address", "go-to-rule-repair", "capture-state", "capture-state-detail", "capture-state-card",
     "adapter-preview-overview", "adapter-preview-example", "adapter-preview-warning", "maintenance-status",
-    "captured-sites", "add-site", "adapter-rules", "review-reset-adapters", "reset-adapters-confirm", "cancel-reset-adapters", "detected-harnesses"]) {
+    "captured-sites", "add-site", "adapter-rules", "review-reset-adapters", "reset-adapters-confirm", "cancel-reset-adapters", "detected-harnesses",
+    "settings-global-status"]) {
     elements.set(id, new FakeElement("div"));
   }
   elements.get("adapter-editor").hidden = true;
@@ -310,7 +311,7 @@ async function until(condition, what) {
 
 const captureStateText = () => env.elements.get("capture-state").textContent;
 const captureDetail = () => env.elements.get("capture-state-detail").textContent;
-const statusText = () => env.elements.get("status").textContent;
+const statusText = () => env.elements.get("status").textContent || env.elements.get("settings-global-status").textContent;
 const idle = () => !env.elements.get("choose-folder").disabled;
 const nodeText = (node) => [node.textContent, ...(node.children ?? []).map(nodeText)].join(" ");
 
@@ -707,6 +708,20 @@ test("Resume capture is shown only while a finished setup is paused", async () =
   install({ adapters: [artifactFor(SITE.origin)], captureEnabled: true });
   await openSettings();
   assert.equal(env.elements.get("resume-capture").hidden, true);
+});
+
+test("an external resume updates capture state while retaining the completed pause outcome", async () => {
+  const state = install({ adapters: [artifactFor(SITE.origin)] });
+  await openSettings();
+  env.elements.get("pause-capture").click();
+  await until(() => captureStateText() === "Capture paused" && idle(), "capture to pause");
+  assert.equal(statusText(), "Cleared pending capture records.");
+
+  state.config.capture_enabled = true;
+  state.revision++;
+  state.firePolicyChange();
+  await until(() => captureStateText() === "Capture on · 1 site" && idle(), "the external resume to reload");
+  assert.equal(statusText(), "Cleared pending capture records.");
 });
 
 test("Resume capture waits for an invalid adapter policy to be repaired", async () => {
