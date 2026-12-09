@@ -98,6 +98,12 @@ struct Connection {
     result: Mapping,
 }
 
+#[derive(Debug, PartialEq)]
+pub(super) struct SearchHit {
+    pub item: KnowledgeSearchHit,
+    pub path: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Settings {
@@ -201,8 +207,8 @@ impl Settings {
                 }
                 let response = request.search(sample, &mut fetch)?;
                 let result = Mapping::discover(&response).ok_or(NO_TEST_MATCH)?;
-                let (hits, _) = result.hits(&response)?;
-                let title = hits.first().ok_or(NO_TEST_MATCH)?.title.clone();
+                let (hits, _) = result.hits(&response, false)?;
+                let title = hits.first().ok_or(NO_TEST_MATCH)?.item.title.clone();
                 (Some(Connection { request, result }), Some(title))
             }
             None => (None, None),
@@ -231,7 +237,7 @@ impl Settings {
         config: &ConfigStore,
         expected: &str,
         query: &str,
-    ) -> Result<(Vec<KnowledgeSearchHit>, bool)> {
+    ) -> Result<(Vec<SearchHit>, bool)> {
         Self::search_with(config, expected, query, http::json)
     }
 
@@ -240,7 +246,7 @@ impl Settings {
         expected: &str,
         query: &str,
         mut fetch: impl FnMut(&Url, Method, Option<Value>) -> Result<Value>,
-    ) -> Result<(Vec<KnowledgeSearchHit>, bool)> {
+    ) -> Result<(Vec<SearchHit>, bool)> {
         let saved = Self::load(config)?;
         saved.check_revision(expected)?;
         let connection = saved.connection.ok_or(Failure(
@@ -249,7 +255,8 @@ impl Settings {
         ))?;
         let reply = connection.request.search(query_text(query)?, &mut fetch);
         Self::load(config)?.check_revision(expected)?;
-        connection.result.hits(&reply?)
+        let local_paths = endpoint(&connection.request.url).is_ok_and(|url| is_loopback(&url));
+        connection.result.hits(&reply?, local_paths)
     }
 }
 
@@ -621,7 +628,7 @@ impl Mapping {
         None
     }
 
-    fn hits(&self, response: &Value) -> Result<(Vec<KnowledgeSearchHit>, bool)> {
+    fn hits(&self, response: &Value, local_paths: bool) -> Result<(Vec<SearchHit>, bool)> {
         let rows = rows(response, self.results.as_deref()).ok_or(BAD_RESPONSE)?;
         let items = rows
             .iter()
@@ -650,10 +657,17 @@ impl Mapping {
                     .into_iter()
                     .chain(URL_FIELDS)
                     .find_map(|key| row[key].as_str().and_then(result_url));
-                Ok(KnowledgeSearchHit {
-                    title,
-                    snippet,
-                    url,
+                let path = row["path"].as_str().filter(|path| {
+                    local_paths && path.len() <= 4096 && !path.chars().any(char::is_control)
+                });
+                Ok(SearchHit {
+                    item: KnowledgeSearchHit {
+                        title,
+                        snippet,
+                        url,
+                        id: None,
+                    },
+                    path: path.map(str::to_owned),
                 })
             })
             .collect::<Result<Vec<_>>>()?;

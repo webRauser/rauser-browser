@@ -902,12 +902,22 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
         (value.url === null || isBoundedString(value.url, 2048, 1)) &&
         (value.sample_title === undefined || boundedScalars(value.sample_title, 240, 1));
     }
-    case "knowledge_search_results":
-      return hasExactKeys(value, ["type", "protocol_version", "request_id", "items", "limited"]) &&
-        typeof value.limited === "boolean" && isBoundedList(value.items, 50, (hit) =>
-          isPlainObject(hit) && hasExactKeys(hit, ["title", "snippet", "url"]) &&
-          boundedScalars(hit.title, 240, 1) && boundedScalars(hit.snippet, 800) &&
-          (hit.url === null || isBoundedString(hit.url, 2048, 1)));
+    case "knowledge_search_results": {
+      const keys = ["type", "protocol_version", "request_id", "items", "limited"];
+      const hasScan = value.scan_id !== undefined;
+      if (hasScan) keys.push("scan_id");
+      return hasExactKeys(value, keys) && (!hasScan || isBoundedString(value.scan_id, 36, 36)) &&
+        typeof value.limited === "boolean" && isBoundedList(value.items, 50, (hit) => {
+          if (!isPlainObject(hit)) return false;
+          const hitKeys = ["title", "snippet", "url"];
+          if (hit.id !== undefined) {
+            if (!hasScan || !isUnsignedInteger(hit.id) || Number(hit.id) >= 50) return false;
+            hitKeys.push("id");
+          }
+          return hasExactKeys(hit, hitKeys) && boundedScalars(hit.title, 240, 1) &&
+            boundedScalars(hit.snippet, 800) && (hit.url === null || isBoundedString(hit.url, 2048, 1));
+        });
+    }
     case "document_workspace_batch":
       return hasExactKeys(value, ["type", "protocol_version", "request_id", "scan_id", "items", "checked", "skipped",
         "complete", "limited", "knowledge_unavailable", "summaries_unavailable"]) &&

@@ -8,6 +8,17 @@ const preview = { body: "# Fixture", source_url: null, truncated: false };
 const ready = { id, state: "ready", title: "Fixture document", kind: "knowledge" };
 const unavailable = { id, state: "unavailable" };
 
+test("API search results accept scoped IDs and exclude filesystem paths", () => {
+  const hit = { title: "Fixture note", snippet: "An excerpt.", url: null };
+  const results = { ...envelope, type: "knowledge_search_results", limited: false, items: [hit] };
+  const withId = { ...results, scan_id: id, items: [{ ...hit, id: 0 }] };
+  assert.equal(isResponseShape(results), true);
+  assert.equal(isResponseShape(withId), true);
+  assert.equal(isResponseShape({ ...results, items: withId.items }), false);
+  assert.equal(isResponseShape({ ...withId, items: [{ ...hit, id: 50 }] }), false);
+  assert.equal(isResponseShape({ ...withId, items: [{ ...withId.items[0], path: "fixture.md" }] }), false);
+});
+
 test("ordinary Workspace previews still allow an omitted Keep proof", () => {
   const document = { ...envelope, type: "workspace_document", ...preview };
   assert.equal(isResponseShape(document), true);
