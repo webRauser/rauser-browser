@@ -187,7 +187,9 @@ const capturePillElement = element<HTMLElement>("capture-pill");
 const capturePillLabel = element<HTMLElement>("capture-pill-label");
 const pageGlyph = element<HTMLElement>("page-glyph");
 
-const pageTitle = element<HTMLParagraphElement>("page-title");
+const pageTitle = element<HTMLHeadingElement>("page-title");
+const pageSource = element<HTMLDivElement>("page-source");
+const pageSourceHost = element<HTMLSpanElement>("page-source-host");
 const pageUnusable = element<HTMLParagraphElement>("page-unusable");
 const noteStatus = element<HTMLSpanElement>("note-status");
 const noteEditor = element<HTMLDivElement>("note-editor");
@@ -196,6 +198,7 @@ const noteConflict = element<HTMLDivElement>("note-conflict");
 const noteRecoveryList = element<HTMLUListElement>("note-recovery-list");
 const noteRecoveryWarning = element<HTMLParagraphElement>("note-recovery-warning");
 const artifactStatus = element<HTMLParagraphElement>("artifact-status");
+const artifactCard = element<HTMLElement>("artifact-card");
 const captureExplanation = element<HTMLDivElement>("capture-explanation");
 const captureExplanationText = element<HTMLParagraphElement>("capture-explanation-text");
 const captureExplanationAction = element<HTMLButtonElement>("capture-explanation-action");
@@ -203,7 +206,6 @@ const capturePolicy = new PolicyLeaseCache();
 // The review the capture explanation's button opens in settings: an adapter
 // identity ([origin, type, id]) and a starter rule, or null. Never a URL.
 let pendingAdapterReview: { adapter: [string, string, string]; rule: AdapterRule | null } | null = null;
-const artifactCard = element<HTMLElement>("artifact-card");
 const artifactIdentity = element<HTMLParagraphElement>("artifact-identity");
 const artifactMeasures = element<HTMLParagraphElement>("artifact-measures");
 const artifactLinks = element<HTMLParagraphElement>("artifact-links");
@@ -544,22 +546,21 @@ function renderPageSummary(summary: SummaryView | null, pageUrl: string | null):
   summaryPageUrl = shown === null ? null : pageUrl;
   summaryPagePath = shown?.summary_path ?? null;
   pageSummary.hidden = pageSummaryOpen.hidden = shown === null;
-  pageSummaryOpen.title = shown === null ? "" : `Open summary · Saved ${summaryTimeLabel(shown.summarized_at)}`;
+  pageSummaryOpen.title = shown === null ? "" : `Read summary · Saved ${summaryTimeLabel(shown.summarized_at)}`;
   pageSummaryText.textContent = shown === null ? "" : shown.overview ?? summaryLine(shown);
   pageSummaryText.title = pageSummaryText.textContent;
   pageSummaryChips.replaceChildren();
   if (shown?.overview) {
     const importance = shown.importance;
-    const level = importance.charAt(0).toUpperCase() + importance.slice(1);
-    for (const [text, tone, title = text] of [
+    for (const [text, tone] of [
       [shown.document_type, "plain"], [shown.category, "plain"],
-      [level, importanceTone(importance), importanceLabel(importance)],
+      [importanceLabel(importance), importanceTone(importance)],
     ] as const) {
       const chip = document.createElement("span");
       chip.className = "tag";
       chip.dataset.tone = tone;
       chip.textContent = text;
-      chip.title = title;
+      chip.title = text;
       pageSummaryChips.append(chip);
     }
   }
@@ -568,6 +569,7 @@ function renderPageSummary(summary: SummaryView | null, pageUrl: string | null):
     : scope === "partial" ? "Partial read"
     : scope === "page_only" ? "Browser page only" : "";
   pageSummaryCoverage.title = readScopeText(scope) ?? "";
+  pageSummaryCoverage.dataset.limited = String(scope !== undefined && scope !== "whole");
   renderSummarizeLabel();
 }
 
@@ -590,6 +592,7 @@ function renderPageGlyph(): void {
     : pageLook(currentPage?.url ?? null);
   pageGlyph.textContent = look.glyph;
   pageGlyph.dataset.hue = look.hue;
+  artifactKindLabel.textContent = look.label;
 }
 
 function openPageSummary(): void {
@@ -849,7 +852,6 @@ function renderArtifact(artifact: ArtifactView | null, pageUrl: string | null): 
   artifactIdentity.textContent = `${artifact.artifact_type} · ${artifact.artifact_id}`;
   artifactMode.textContent = artifact.last_mode ?? "";
   artifactMode.hidden = artifact.last_mode === null;
-  artifactKindLabel.textContent = artifactLook(artifact.artifact_type).label;
   // A restored tab can deliver focused/background time with no cold open,
   // so days_opened alone cannot distinguish real delivered activity from
   // the no-record-yet placeholder; first_seen is empty only for that
@@ -2915,6 +2917,7 @@ async function refreshActiveTab(): Promise<void> {
 function showPageArea(state: PageState, page: ManagementPage | null = null): void {
   pageState = state;
   showManagementPage(page);
+  pageSource.hidden = state !== "note";
   pageUnusable.hidden = state !== "unusable";
   siteAccessWarning.hidden = state !== "site-access";
   noteEditor.hidden = state !== "note";
@@ -2991,6 +2994,8 @@ async function refreshSiteAccess(tab: ChromeTab | undefined): Promise<void> {
   // A URL means Chrome granted this site, so no banner shows here.
   const title = namedTitle || url.hostname;
   pageTitle.textContent = pageTitle.title = title;
+  pageSourceHost.textContent = title === url.hostname ? "" : url.hostname;
+  pageSourceHost.title = pageSourceHost.textContent;
   showPageArea("note");
   const page = { url: tab.url, title, tabId: tab.id };
   const pageChanged = currentPage?.url !== page.url || currentPage.tabId !== page.tabId;
@@ -3037,6 +3042,12 @@ pauseButton.addEventListener("click", () => void pauseCapture());
 replayButton.addEventListener("click", () => void replayVisits());
 discardButton.addEventListener("click", () => void discardPendingVisits());
 dismissButton.addEventListener("click", () => void dismissNotices());
+pageTitle.addEventListener("focus", () => pageTitle.classList.add("expanded"));
+// Keep buttons and disclosures in place while focus moves within the scrolling view.
+pageView.addEventListener("focusout", (event) => {
+  if (!pageView.contains(event.relatedTarget as Node | null)) pageTitle.classList.remove("expanded");
+});
+noteBody.addEventListener("focus", () => noteBody.scrollIntoView({ block: "nearest" }));
 noteBody.addEventListener("input", () => notes.edited());
 siteAccessReenableButton.addEventListener("click", reenableSiteAccess);
 captureStripAction.addEventListener("click", () => {
