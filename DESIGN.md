@@ -1333,7 +1333,7 @@ Status indicators pair shape with color and a label. Inline messages sit in well
 This page alternates the raised page card, recessed saved summary, raised note and recessed disclosures.
 When there is no saved summary, the note is recessed and the disclosures are raised.
 Recent includes a shared raised list and a recessed Worklog section. The raised composer contains a recessed task input.
-Settings alternates raised and recessed sections. Tasks pairs a raised list with a recessed detail pane.
+Tasks pairs a raised list with a recessed detail pane.
 Explorer and Stash use the same forms with their existing colors.
 Visible contours, text labels and focus rings remain independent of depth and color.
 Spacing and horizontal insets share one alignment grid.
@@ -1652,6 +1652,30 @@ never enter monitoring state or its diagnostics. Deploy the host and extension
 together: older extensions reject correlated task views, and older services
 cannot read correlated task status records. Roll back only with no active
 tasks, retaining the task-record downgrade rules above.
+
+### 5.8 Settings
+
+Settings opens on Capture with a section rail for Capture, Folders, AI & summaries, Tasks, and Diagnostics.
+Each section has a URL fragment and supports browser history.
+The worker accepts Settings messages from the extension's exact Settings resource with or without a fragment.
+Switching sections moves focus to the destination heading and keeps edits in the same page and config session.
+The two sidebar handoffs open the Capture editor and normalize the consumed link to the Capture fragment, including on Back navigation.
+An incoming draft waits for the current adapter edit to finish. It stays ready while the user is in another section and receives focus when they return to Capture.
+Users can switch sections during an operation and find its result when they return.
+
+Capture shows the current state and its next action.
+The home-folder action uses the same native picker as Folders.
+When the configuration file is unreadable, Settings shows the host's repair instructions and offers to reload.
+Site addresses and their offered starters sit together, with other configured sites' starters in a disclosure.
+Configured rules stay in match order, with rule details and ordering controls available per rule.
+Policy and recorded-adapter repair controls appear with the capture rules. Removing an invalid rule set opens a confirmation that initially focuses Keep rules.
+
+Folders owns the home and knowledge-base locations and the optional Document Workspace search connection.
+Opening the search link from Document Workspace selects Folders and focuses the search settings section.
+AI & summaries owns harness setup, automatic summaries, and summary customization.
+Tasks owns notifications, working folders, and saved commands.
+Diagnostics owns the local log, extension and host build information, and generated artifact file maintenance.
+Local diagnostics, theme, and notification permission controls remain available while the native host is unavailable.
 
 ## 6. Data Format
 

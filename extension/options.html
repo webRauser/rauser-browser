@@ -9,272 +9,382 @@
     <link rel="stylesheet" href="options.css" />
   </head>
   <body class="settings-page">
-    <main>
-      <header>
-        <div class="settings-heading">
-          <h1>{{APP_NAME}} settings</h1>
-          <button type="button" data-theme-toggle aria-pressed="true" title="Switch to light mode">Dark mode</button>
-        </div>
-        <p class="eyebrow">M2 development build <span id="build-id">{{BUILD_ID}}</span> · Chrome<span id="host-build"></span></p>
-      </header>
+    <a id="settings-skip" class="settings-skip" href="#settings-content">Skip to settings content</a>
+    <header class="settings-header">
+      <div class="settings-header-inner">
+        <span class="brand-mark" aria-hidden="true">B</span>
+        <h1>{{APP_NAME}} Settings</h1>
+        <button class="secondary" type="button" data-theme-toggle aria-pressed="true" title="Switch to light mode">Dark mode</button>
+      </div>
+    </header>
 
-      <div id="status" class="status" role="status" aria-live="polite">Connecting to native host…</div>
+    <div class="settings-layout">
+      <nav id="settings-nav" class="settings-nav" aria-label="Settings sections">
+        <a id="settings-link-capture" href="#capture" aria-current="page">Capture</a>
+        <a id="settings-link-folders" href="#folders">Folders</a>
+        <a id="settings-link-ai" href="#ai">AI &amp; summaries</a>
+        <a id="settings-link-tasks" href="#tasks">Tasks</a>
+        <a id="settings-link-diagnostics" href="#diagnostics">Diagnostics</a>
+      </nav>
 
-      <section aria-labelledby="setup-heading">
-        <h2 id="setup-heading">Capture setup</h2>
-        <p>Choose a home folder, then add an adapter for each site you want logged. A site is on while it has at least one adapter; {{APP_NAME}} records nothing automatically anywhere else. Page notes work on every page either way.</p>
-
-        <div class="field">
-          <label for="folder-path">Home folder</label>
-          <output id="folder-path">None selected</output>
-          <button id="choose-folder" type="button" aria-label="Choose home folder" disabled>Choose…</button>
-          <small>{{APP_NAME}} writes only inside this folder, in fixed folders it creates as needed:</small>
-          <ul id="home-layout" class="plain-list">
-            <li><code>notes/</code> page notes</li>
-            <li><code>logs/</code> daily artifact logs</li>
-            <li><code>artifacts/</code> one file per artifact</li>
-            <li><code>summaries/</code> page summaries</li>
-            <li><code>later/</code> Stash entries and completion markers</li>
-          </ul>
-          <small>Its settings, index, and recovery files stay in this computer's application folders, not here.</small>
-        </div>
-
-        <div class="field">
-          <label for="site-origin">Site address</label>
-          <input id="site-origin" type="url" placeholder="https://example.com" autocomplete="off" spellcheck="false" />
-          <small>A scheme and host, with a port if needed, such as https://example.com. Starter drafts and Add adapter below use this address.</small>
-        </div>
-
-        <button id="pause-capture" type="button" class="secondary" disabled>Pause capture and clear pending visits</button>
-        <button id="resume-capture" type="button" disabled hidden>Resume capture</button>
-
-        <div class="field">
-          <h3>Captured sites</h3>
-          <p>Removing a site stops future capture and keeps saved notes, summaries, and history.</p>
-          <ul id="sites-list" class="plain-list"><li>None</li></ul>
-        </div>
-      </section>
-
-      <section id="knowledge-base-search" aria-labelledby="knowledge-search-heading">
-        <h2 id="knowledge-search-heading">Knowledge base search</h2>
-        <p>Connect your search API. Document Workspace sends View search phrases to this endpoint.</p>
-        <form id="knowledge-search-form">
-          <div class="field">
-            <label for="knowledge-search-url">Search API URL</label>
-            <input id="knowledge-search-url" type="url" required maxlength="2048" autocomplete="off" spellcheck="false" disabled />
+      <main id="settings-content" class="settings-content" tabindex="-1">
+        <div class="settings-feedback">
+          <div id="settings-global-status" class="status settings-notice" role="status"></div>
+          <div id="settings-connection-actions" class="setting-actions" hidden>
+            <button id="reload-settings" class="secondary" type="button">Reload settings</button>
+            <a href="#diagnostics">Open diagnostics</a>
           </div>
-          <details id="knowledge-search-test-details" class="field">
-            <summary>Connection options</summary>
-            <label class="check-label"><input id="knowledge-search-post" type="checkbox" disabled /> Allow POST search</label>
-            <small>Enable for an API that documents a read-only POST search.</small>
-            <label for="knowledge-search-example">Test search phrase</label>
-            <input id="knowledge-search-example" type="text" maxlength="256" autocomplete="off" spellcheck="false" disabled />
-          </details>
-          <button id="knowledge-search-connect" type="submit" disabled>Test and connect</button>
-          <button id="knowledge-search-local" type="button" class="secondary" hidden>Use local folder</button>
-          <p id="knowledge-search-status" role="status">Reading search settings…</p>
-        </form>
-      </section>
-
-      <section aria-labelledby="adapters-heading">
-        <h2 id="adapters-heading">Artifact adapters</h2>
-        <p>Adapters decide which tickets, documents, and other work items count as artifacts. On a site with adapters, only pages one of them matches are recorded.</p>
-
-        <div class="field">
-          <h3>Starter drafts</h3>
-          <p>For GitHub, Box, and Google Workspace, review the whole site to add its supported kinds at once, or choose individual kinds. Other tools keep individual starters. Only pages matching the reviewed rules are captured.</p>
-          <div id="starter-gallery" class="starter-gallery"></div>
+          <div id="status" class="status settings-notice" role="status"></div>
         </div>
 
-        <div id="adapter-overlaps" class="adapter-notices" role="status"></div>
-        <div id="strip-conflicts" class="adapter-notices" role="status"></div>
-        <div id="adopted-state" class="adapter-notices" role="status" hidden>
-          <p id="adopted-issue"></p>
-          <ul id="adopted-warnings" class="plain-list"></ul>
-          <button id="forget-adopted" type="button" class="secondary" hidden>Forget recorded adapters…</button>
-          <div id="forget-adopted-confirm" hidden>
-            <p>{{APP_NAME}} will back the record up beside it and start a fresh one from the adapters you have now. Notes on pages those adapters do not recognize work again. Adapters you removed from config.toml by hand are forgotten, so their notes may need <strong>Use as artifact note</strong> again.</p>
-            <button id="forget-adopted-yes" type="button">Forget and keep a backup</button>
-            <button id="forget-adopted-no" type="button" class="secondary">Keep the record</button>
-          </div>
-        </div>
-        <div id="adapter-list" class="adapter-list"><p>No adapters configured.</p></div>
-        <button id="new-adapter" type="button" class="secondary" disabled>Add adapter…</button>
-        <button id="repair-adapters" type="button" class="secondary" hidden disabled>Repair adapter document…</button>
-        <button id="reset-adapters" type="button" class="secondary" hidden disabled>Remove all adapter rules</button>
-        <button id="refresh-artifacts" type="button" class="secondary" disabled>Update artifact files now</button>
+        <section id="settings-folders" class="settings-section" aria-labelledby="settings-folders-heading" hidden>
+          <h2 id="settings-folders-heading" tabindex="-1">Folders</h2>
 
-        <div id="adapter-repair" class="adapter-editor" hidden>
-          <h3 id="adapter-repair-heading" tabindex="-1">Repair the complete adapter document</h3>
-          <p>Keep the rules you need by writing a complete replacement below. Unsupported formats are never converted automatically. Saving backs up the original config beside config.toml, keeps your other settings, and removes unsupported adapter settings.</p>
-          <label for="adapter-repair-original">Preserved adapter values (TOML)</label>
-          <textarea id="adapter-repair-original" rows="10" readonly spellcheck="false"></textarea>
-          <p>This copy preserves values, including unknown settings, with fresh formatting. The backup keeps the exact original file and comments.</p>
-          <button id="adapter-repair-copy" type="button" class="secondary">Copy preserved values</button>
-          <label for="adapter-repair-json">Complete replacement (format-1 JSON)</label>
-          <textarea id="adapter-repair-json" rows="14" spellcheck="false" autocomplete="off"></textarea>
-          <p>Use <code>{"format": 1, "artifacts": [...]}</code>, including every adapter you want to keep in match order. An empty artifacts list removes all rules. Recorded artifact identities remain protected.</p>
-          <output id="adapter-repair-validation" class="adapter-validation" aria-live="polite"></output>
-          <div class="preview-grid">
-            <div class="field">
-              <label for="adapter-repair-url">Replacement example URL</label>
-              <input id="adapter-repair-url" type="url" spellcheck="false" autocomplete="off" />
+          <section class="settings-card" aria-labelledby="storage-heading">
+            <h3 id="storage-heading">Storage locations</h3>
+            <div class="setting-row">
+              <div>
+                <label for="folder-path">Home folder</label>
+                <p class="setting-help">Where {{APP_NAME}} saves notes, summaries, and captured activity.</p>
+                <output id="folder-path" class="settings-path">None selected</output>
+              </div>
+              <button id="choose-folder" type="button" disabled>Choose home folder…</button>
             </div>
+            <details class="settings-disclosure">
+              <summary>What {{APP_NAME}} stores here</summary>
+              <ul id="home-layout" class="plain-list">
+                <li><code>notes/</code> page notes</li>
+                <li><code>logs/</code> daily artifact logs</li>
+                <li><code>artifacts/</code> one file per artifact</li>
+                <li><code>summaries/</code> page summaries</li>
+                <li><code>later/</code> Stash entries and completion markers</li>
+              </ul>
+              <p class="setting-help">These are the default locations. Settings, index, and recovery files stay in this computer’s application folders.</p>
+            </details>
+            <div class="setting-row">
+              <div>
+                <label for="kb-path">Knowledge base folder</label>
+                <p class="setting-help">The summary agent reads this folder for context. It also serves as the default working folder for tasks.</p>
+                <output id="kb-path" class="settings-path">Same as the home folder</output>
+              </div>
+              <div class="setting-actions">
+                <button id="choose-kb" type="button" class="secondary" disabled>Choose knowledge base folder…</button>
+                <button id="kb-use-notes" type="button" class="secondary" disabled hidden>Use home folder</button>
+              </div>
+            </div>
+          </section>
+
+          <section id="knowledge-base-search" class="settings-card" aria-labelledby="knowledge-search-heading" tabindex="-1">
+            <h3 id="knowledge-search-heading">Knowledge base search</h3>
+            <p class="setting-help">Connect your search API. Document Workspace sends View search phrases to this endpoint.</p>
+            <form id="knowledge-search-form">
+              <div class="field">
+                <label for="knowledge-search-url">Search API URL</label>
+                <input id="knowledge-search-url" type="url" required maxlength="2048" autocomplete="off" spellcheck="false" disabled />
+              </div>
+              <details id="knowledge-search-test-details" class="field">
+                <summary>Connection options</summary>
+                <label class="check-label"><input id="knowledge-search-post" type="checkbox" disabled /> Allow POST search</label>
+                <small>Enable for an API that documents a read-only POST search.</small>
+                <label for="knowledge-search-example">Test search phrase</label>
+                <input id="knowledge-search-example" type="text" maxlength="256" autocomplete="off" spellcheck="false" disabled />
+              </details>
+              <button id="knowledge-search-connect" type="submit" disabled>Test and connect</button>
+              <button id="knowledge-search-local" type="button" class="secondary" hidden>Use local folder</button>
+              <p id="knowledge-search-status" role="status">Reading search settings…</p>
+            </form>
+          </section>
+        </section>
+
+        <section id="settings-capture" class="settings-section" aria-labelledby="settings-capture-heading">
+          <div class="settings-intro">
+            <h2 id="settings-capture-heading" tabindex="-1">Capture</h2>
+            <p>Capture records visits that match rules for your sites. Page notes work on any page.</p>
+          </div>
+
+          <section id="capture-state-card" class="settings-card capture-state-card" aria-labelledby="capture-state">
+            <div class="setting-row setting-row-first">
+              <div>
+                <h3 id="capture-state" aria-live="polite">Connecting to {{APP_NAME}}…</h3>
+                <p id="capture-state-detail" class="setting-help"></p>
+              </div>
+              <div class="setting-actions">
+                <button id="choose-capture-folder" type="button" disabled hidden>Choose home folder…</button>
+                <button id="focus-site-address" type="button" hidden>Add a site</button>
+                <button id="go-to-rule-repair" type="button" hidden>Go to rule repair</button>
+                <button id="pause-capture" type="button" class="secondary" aria-describedby="capture-state-detail" disabled hidden>Pause capture and clear pending visits</button>
+                <button id="resume-capture" type="button" disabled hidden>Resume capture</button>
+              </div>
+            </div>
+          </section>
+
+          <section id="captured-sites" class="settings-card" aria-labelledby="sites-heading" hidden>
+            <h3 id="sites-heading">Sites</h3>
+            <p class="setting-help">Removing a site stops future capture and keeps its saved history.</p>
+            <ul id="sites-list" class="plain-list settings-list"></ul>
+          </section>
+
+          <section id="add-site" class="settings-card" aria-labelledby="add-site-heading">
+            <h3 id="add-site-heading">Add a site</h3>
+            <p class="setting-help" id="site-address-help">Paste a site or page URL to find starter rules. Saving the first rule can turn on capture if you have a home folder.</p>
             <div class="field">
-              <label for="adapter-repair-title">Replacement example title (optional)</label>
-              <input id="adapter-repair-title" type="text" spellcheck="false" autocomplete="off" />
+              <label for="site-origin">Site address</label>
+              <div class="setting-input-action">
+                <input id="site-origin" type="url" placeholder="https://example.com" autocomplete="off" spellcheck="false" aria-describedby="site-address-help" />
+                <button id="new-adapter" type="button" class="secondary" disabled>Add custom adapter…</button>
+              </div>
+            </div>
+            <div id="starter-gallery"></div>
+          </section>
+
+          <div id="adapter-overlaps" class="adapter-notices" role="status"></div>
+          <div id="strip-conflicts" class="adapter-notices" role="status"></div>
+          <div id="adopted-state" class="adapter-notices" role="status" hidden>
+            <p id="adopted-issue"></p>
+            <ul id="adopted-warnings" class="plain-list"></ul>
+            <button id="forget-adopted" type="button" class="secondary" hidden>Forget recorded adapters…</button>
+            <div id="forget-adopted-confirm" hidden>
+              <p>{{APP_NAME}} will back the record up beside it and start a fresh one from the adapters you have now. Notes on pages those adapters do not recognize work again. Adapters you removed from config.toml by hand are forgotten, so their notes may need <strong>Use as artifact note</strong> again.</p>
+              <button id="forget-adopted-yes" type="button">Forget and keep a backup</button>
+              <button id="forget-adopted-no" type="button" class="secondary">Keep the record</button>
             </div>
           </div>
-          <p>Match preview includes fixed non-artifact probes for each site. Review any highlighted matches before saving.</p>
-          <ul id="adapter-repair-preview" class="plain-list adapter-preview" tabindex="0" aria-label="Replacement match preview"></ul>
-          <button id="adapter-repair-save" type="button" disabled>Back up and replace all adapter rules</button>
-          <button id="adapter-repair-cancel" type="button" class="secondary">Cancel repair</button>
-        </div>
 
-        <div id="adapter-editor" class="adapter-editor" hidden>
-          <h3 id="adapter-editor-heading" tabindex="-1">Review adapter</h3>
-          <div id="adapter-editor-review" hidden></div>
-          <div id="site-bundle-review" hidden></div>
-          <div id="adapter-technical-review">
-            <p>Edit one adapter as JSON. The review below translates its capture behavior into examples, and the host validates it again before saving.</p>
-            <label for="adapter-json">Adapter definition</label>
-            <textarea id="adapter-json" rows="14" spellcheck="false" autocomplete="off"></textarea>
+          <div class="setting-actions">
+            <button id="repair-adapters" type="button" class="secondary" hidden disabled>Repair adapter document…</button>
+            <button id="review-reset-adapters" type="button" class="secondary destructive" hidden disabled>Remove all adapter rules…</button>
           </div>
-          <output id="adapter-validation" class="adapter-validation" aria-live="polite"></output>
-          <div id="adapter-technical-preview">
+          <div id="reset-adapters-confirm" class="settings-card" role="group" aria-labelledby="reset-adapters-heading" hidden>
+            <h3 id="reset-adapters-heading">Remove all adapter rules?</h3>
+            <p>This clears every capture rule and turns off automatic capture. Saved notes, summaries, and history stay.</p>
+            <div class="setting-actions">
+              <button id="reset-adapters" type="button" class="secondary destructive" disabled>Remove all adapter rules</button>
+              <button id="cancel-reset-adapters" type="button" class="secondary">Keep rules</button>
+            </div>
+          </div>
+          <div id="adapter-repair" class="adapter-editor" hidden>
+            <h3 id="adapter-repair-heading" tabindex="-1">Repair the complete adapter document</h3>
+            <p>Keep the rules you need by writing a complete replacement below. Unsupported formats are never converted automatically. Saving backs up the original config beside config.toml, keeps your other settings, and removes unsupported adapter settings.</p>
+            <label for="adapter-repair-original">Preserved adapter values (TOML)</label>
+            <textarea id="adapter-repair-original" rows="10" readonly spellcheck="false"></textarea>
+            <p>This copy preserves values, including unknown settings, with fresh formatting. The backup keeps the exact original file and comments.</p>
+            <button id="adapter-repair-copy" type="button" class="secondary">Copy preserved values</button>
+            <label for="adapter-repair-json">Complete replacement (format-1 JSON)</label>
+            <textarea id="adapter-repair-json" rows="14" spellcheck="false" autocomplete="off"></textarea>
+            <p>Use <code>{"format": 1, "artifacts": [...]}</code>, including every adapter you want to keep in match order. An empty artifacts list removes all rules. Recorded artifact identities remain protected.</p>
+            <output id="adapter-repair-validation" class="adapter-validation" aria-live="polite"></output>
             <div class="preview-grid">
               <div class="field">
-                <label for="adapter-preview-url">Example URL</label>
-                <input id="adapter-preview-url" type="url" spellcheck="false" autocomplete="off" />
+                <label for="adapter-repair-url">Replacement example URL</label>
+                <input id="adapter-repair-url" type="url" spellcheck="false" autocomplete="off" />
               </div>
               <div class="field">
-                <label for="adapter-preview-title">Example tab title (optional)</label>
-                <input id="adapter-preview-title" type="text" spellcheck="false" autocomplete="off" />
+                <label for="adapter-repair-title">Replacement example title (optional)</label>
+                <input id="adapter-repair-title" type="text" spellcheck="false" autocomplete="off" />
               </div>
             </div>
-            <p><strong>Match preview</strong> — your example plus fixed search, login, dashboard, auth, sharing, and capability probes. A probe match is highlighted for review.</p>
-            <ul id="adapter-preview" class="plain-list adapter-preview" tabindex="0" aria-label="Match preview"><li>Enter a valid adapter to preview it.</li></ul>
+            <p>Match preview includes fixed non-artifact probes for each site. Review any highlighted matches before saving.</p>
+            <ul id="adapter-repair-preview" class="plain-list adapter-preview" tabindex="0" aria-label="Replacement match preview"></ul>
+            <div class="setting-actions adapter-editor-actions">
+              <button id="adapter-repair-save" type="button" disabled>Back up and replace all adapter rules</button>
+              <button id="adapter-repair-cancel" type="button" class="secondary">Cancel repair</button>
+            </div>
           </div>
 
-          <button id="save-adapter" type="button" disabled>Save</button>
-          <button id="cancel-adapter" type="button" class="secondary">Cancel</button>
-        </div>
-      </section>
+          <div id="adapter-editor" class="adapter-editor" hidden>
+            <h3 id="adapter-editor-heading" tabindex="-1">Review adapter</h3>
+            <div id="adapter-editor-review" hidden></div>
+            <div id="site-bundle-review" hidden></div>
+            <div id="adapter-preview-overview" class="adapter-preview-overview" hidden>
+              <h4>Match preview</h4>
+              <p id="adapter-preview-example"></p>
+              <p id="adapter-preview-warning" class="warning"></p>
+            </div>
+            <div id="adapter-technical-review">
+              <p>Edit one adapter as JSON. The review below translates its capture behavior into examples, and the host validates it again before saving.</p>
+              <label for="adapter-json">Adapter definition (JSON)</label>
+              <textarea id="adapter-json" rows="14" spellcheck="false" autocomplete="off"></textarea>
+            </div>
+            <output id="adapter-validation" class="adapter-validation" aria-live="polite"></output>
+            <div id="adapter-technical-preview">
+              <div class="preview-grid">
+                <div class="field">
+                  <label for="adapter-preview-url">Example URL</label>
+                  <input id="adapter-preview-url" type="url" spellcheck="false" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="adapter-preview-title">Example tab title (optional)</label>
+                  <input id="adapter-preview-title" type="text" spellcheck="false" autocomplete="off" />
+                </div>
+              </div>
+              <p><strong>Match preview</strong> — your example plus fixed search, login, dashboard, auth, sharing, and capability probes. A probe match is highlighted for review.</p>
+              <ul id="adapter-preview" class="plain-list adapter-preview" tabindex="0" aria-label="Match preview"><li>Enter a valid adapter to preview it.</li></ul>
+            </div>
 
-      <section aria-labelledby="task-notifications-heading">
-        <h2 id="task-notifications-heading">Task notifications</h2>
-        <p>Get a Chrome notification when a task finishes while the side panel is closed. Alerts show only whether it finished, failed or was canceled. Click one to open the panel and its report in Tasks.</p>
-        <p id="task-notifications-state" role="status">Checking notification permission…</p>
-        <button id="task-notifications-toggle" type="button">Enable task notifications</button>
-        <p>Optional and off by default. Turning this on asks Chrome for notification permission. It applies to tasks you start afterward in this browser profile.</p>
-      </section>
-
-      <section aria-labelledby="task-folders-heading">
-        <h2 id="task-folders-heading">Task working folders</h2>
-        <p>Choose project folders to offer in the task bar. The knowledge base remains the default. Removing a choice leaves its files untouched; queued tasks using it will fail before starting.</p>
-        <ul id="task-folders-list" class="plain-list"></ul>
-        <p id="task-folders-status" role="status"></p>
-        <button id="add-task-folder" type="button" class="secondary" disabled>Add folder…</button>
-        <button id="refresh-task-folders" type="button" class="secondary">Refresh folders</button>
-      </section>
-      <section aria-labelledby="agent-heading">
-        <h2 id="agent-heading">Summary harness</h2>
-        <p id="harness-warning">Summaries and tasks run an AI agent with full access to your files, on your normal login. A page could contain instructions aimed at the agent. Use them on pages you trust.</p>
-        <p id="agent-no-ai">No AI runs until you set up a harness here. Capture and page notes work without one.</p>
-        <p id="harness-state" role="status">Summary harness status is unavailable.</p>
-
-        <div class="field">
-          <button id="detect-harnesses" type="button" class="secondary" disabled>Detect harnesses</button>
-          <small>The {{APP_NAME}} service looks for Codex and Claude Code on its own PATH and reads their versions. Choose one, then Test and use runs one short test prompt through it.</small>
-          <ul id="harness-list" class="plain-list offer-list"><li>Not detected yet.</li></ul>
-        </div>
-
-        <div class="field">
-          <label for="harness-timeout">Run time limit (minutes)</label>
-          <input id="harness-timeout" type="number" min="1" max="60" step="1" value="10" inputmode="numeric" />
-          <small>A summary run that takes longer is stopped. From 1 to 60 minutes. A task from the task bar runs for at least 30 minutes, whatever this is set to.</small>
-        </div>
-
-        <div class="field">
-          <label for="kb-path">Knowledge base folder</label>
-          <output id="kb-path">Same as the home folder</output>
-          <button id="choose-kb" type="button" class="secondary" aria-label="Choose knowledge base folder" disabled>Choose…</button>
-          <button id="kb-use-notes" type="button" class="secondary" disabled>Use home folder</button>
-          <small>The folder a summary agent reads to judge how a page fits what you already know. {{APP_NAME}} never writes there.</small>
-        </div>
-
-        <button id="test-harness" type="button" disabled>Test and use</button>
-        <button id="remove-harness" type="button" class="secondary" disabled>Remove harness</button>
-
-        <div class="field">
-          <h3>agent.env</h3>
-          <small>Optional KEY=VALUE lines, mode 0600, that every agent run gets on top of the {{APP_NAME}} service's environment, for example a Claude Code on Bedrock login. Names only; {{APP_NAME}} never shows their values.</small>
-          <p id="agent-env-names">Not read yet.</p>
-          <button id="reveal-agent-env" type="button" class="secondary" disabled>Reveal agent.env in Finder</button>
-        </div>
-
-        <div class="field">
-          <h3>Personal summary style</h3>
-          <small>Create <code>SUMMARY_STYLE.md</code> in your {{APP_NAME}} home folder to guide summary language, emphasis and presentation. For example: “Write in French. Emphasize decisions, deadlines and unresolved questions.” Use a regular UTF-8 file of at most 8192 bytes. Changes apply to new summaries; queued summaries keep their earlier guidance. An empty or missing file uses the defaults. If the file cannot be read, fix or rename it before starting another summary. Tasks do not use it. The required answer format and built-in instructions still apply.</small>
-        </div>
-
-        <div class="field">
-          <h3>Summary vocabulary</h3>
-          <small>One entry per line. The agent picks one of each, and proposes a new value only if none fits.</small>
-          <label for="vocab-types">Document types</label>
-          <textarea id="vocab-types" rows="6" spellcheck="false"></textarea>
-          <label for="vocab-categories">Categories</label>
-          <textarea id="vocab-categories" rows="7" spellcheck="false"></textarea>
-          <button id="save-vocabulary" type="button" class="secondary" disabled>Save vocabulary</button>
-        </div>
-
-        <div class="field">
-          <h3>Automatic summaries</h3>
-          <small>When this is on, {{APP_NAME}} summarizes each recognized artifact you open that has no summary yet, one at a time in the order you opened them. Summarize &amp; log still works on any page.</small>
-          <label class="check-label"><input id="auto-summary-enabled" type="checkbox" /> Summarize recognized artifacts automatically</label>
-          <label for="auto-summary-dwell">Wait before summarizing (seconds of the tab in front; 0 = right away)</label>
-          <input id="auto-summary-dwell" type="number" min="0" max="3600" step="1" inputmode="numeric" />
-          <button id="save-auto-summary" type="button" class="secondary" disabled>Save automatic summaries</button>
-        </div>
-      </section>
-
-      <section aria-labelledby="commands-heading">
-        <h2 id="commands-heading">Saved task commands</h2>
-        <p>Keep repeatable instructions here, then insert a command from the task bar. Saving never starts a task. Instructions are literal text; template variables and outputs other than the Tasks report are not supported.</p>
-        <button id="commands-open" type="button" class="secondary" disabled>Edit saved commands…</button>
-        <div id="commands-editor" hidden>
-          <h3 id="commands-editor-heading" tabindex="-1">Edit commands</h3>
-          <p>Names start with a lowercase letter and contain up to 32 lowercase letters, digits, hyphens or underscores. The names summarize, note, save, related and log are reserved. Descriptions allow 256 characters; instructions allow 4096. Save applies the complete list.</p>
-          <div id="commands-rows"></div>
-          <button id="commands-add" type="button" class="secondary">Add command</button>
-          <div id="commands-repair" hidden>
-            <p>These saved values need repair. Edit the commands-only TOML below. The original config is backed up beside config.toml when the repair is saved. Use <code>commands = []</code> to explicitly remove all commands.</p>
-            <label for="commands-original">Preserved command values (TOML)</label>
-            <textarea id="commands-original" rows="6" readonly spellcheck="false"></textarea>
-            <label for="commands-toml">Repaired command values (TOML)</label>
-            <textarea id="commands-toml" rows="12" spellcheck="false"></textarea>
+            <div class="setting-actions adapter-editor-actions">
+              <button id="save-adapter" type="button" disabled>Save</button>
+              <button id="cancel-adapter" type="button" class="secondary">Cancel</button>
+            </div>
           </div>
-          <p id="commands-status" role="status" aria-live="polite"></p>
-          <button id="commands-save" type="button">Save commands</button>
-          <button id="commands-review" type="button" class="secondary" hidden>Review current commands (keeps draft)</button>
-          <label for="commands-current" id="commands-current-label" hidden>Current saved command values (TOML)</label>
-          <textarea id="commands-current" rows="6" readonly spellcheck="false" hidden></textarea>
-          <button id="commands-cancel" type="button" class="secondary">Close without saving</button>
-        </div>
-      </section>
 
-      <section aria-labelledby="diagnostics-heading">
-        <h2 id="diagnostics-heading">Diagnostics</h2>
-        <p>{{APP_NAME}} keeps a short local log of its own requests and problems, up to 500 entries, to help diagnose them. It holds no page text, titles, notes, prompts, or answers, and addresses only as their site. Nothing leaves this computer unless you copy it. A native request's ID also appears in the host's own logs, so the two can be read together.</p>
-        <p id="diag-count" role="status">No diagnostics read yet.</p>
-        <button id="copy-diagnostics" type="button" class="secondary">Copy diagnostics</button>
-        <button id="clear-diagnostics" type="button" class="secondary">Clear</button>
-      </section>
+          <section class="settings-card" id="adapter-rules" aria-labelledby="rules-heading" hidden>
+            <h3 id="rules-heading">Capture rules</h3>
+            <p class="setting-help">Rules match in the order shown. The first match identifies the artifact.</p>
+            <div id="adapter-list" class="adapter-list"><p>No adapters configured.</p></div>
+          </section>
+        </section>
 
-      <footer>
-        <p>{{APP_NAME}} runs locally. Pending visits and page notes are in the {{APP_NAME}} side panel.</p>
-      </footer>
-    </main>
+        <section id="settings-ai" class="settings-section" aria-labelledby="settings-ai-heading" hidden>
+          <h2 id="settings-ai-heading" tabindex="-1">AI &amp; summaries</h2>
+
+          <section class="settings-card" aria-labelledby="agent-heading">
+            <h3 id="agent-heading">AI harness</h3>
+            <p id="harness-state" role="status">Checking agent status…</p>
+            <p class="setting-help">Capture and notes work without AI. Manage the agent’s reference folder in <a href="#folders">Folders</a>.</p>
+            <p id="harness-warning">Summaries and tasks run an AI agent with full access to your files, on your normal login. A page could contain instructions aimed at the agent. Use them on pages you trust.</p>
+            <div class="setting-actions">
+              <button id="detect-harnesses" type="button" disabled>Detect harnesses</button>
+              <button id="remove-harness" type="button" class="secondary destructive" disabled hidden>Remove harness</button>
+            </div>
+            <div id="detected-harnesses" hidden>
+              <ul id="harness-list" class="plain-list offer-list settings-list"></ul>
+              <div class="field">
+                <label for="harness-timeout">Summary time limit (minutes)</label>
+                <input id="harness-timeout" class="settings-number" type="number" min="1" max="60" step="1" value="10" inputmode="numeric" />
+                <small>1–60 minutes. Tasks have a time limit of at least 30 minutes.</small>
+              </div>
+              <button id="test-harness" type="button" disabled>Test and use</button>
+            </div>
+            <details class="settings-disclosure">
+              <summary>Agent environment</summary>
+              <p class="setting-help">Set environment variables in <code>agent.env</code> for login and provider configuration. Only variable names are shown here.</p>
+              <p id="agent-env-names">Checking environment…</p>
+              <button id="reveal-agent-env" type="button" class="secondary" disabled>Reveal agent.env in Finder</button>
+            </details>
+          </section>
+
+          <section class="settings-card" aria-labelledby="auto-summary-heading">
+            <h3 id="auto-summary-heading">Automatic summaries</h3>
+            <p class="setting-help">Summarize recognized artifacts that lack a summary, in the order you open them.</p>
+            <div class="field">
+              <label class="check-label"><input id="auto-summary-enabled" type="checkbox" /> Summarize automatically</label>
+            </div>
+            <div class="field">
+              <label for="auto-summary-dwell">Time in the active tab (seconds)</label>
+              <input id="auto-summary-dwell" class="settings-number" type="number" min="0" max="3600" step="1" inputmode="numeric" />
+              <small>Use 0 to summarize right away.</small>
+            </div>
+            <button id="save-auto-summary" type="button" class="secondary" disabled>Save automatic summaries</button>
+          </section>
+
+          <details class="settings-card settings-disclosure" id="summary-vocabulary">
+            <summary>Summary vocabulary</summary>
+            <p class="setting-help">Add one entry per line. The agent picks a type and category from these lists when they fit.</p>
+            <div class="setting-columns">
+              <div class="field">
+                <label for="vocab-types">Document types</label>
+                <textarea id="vocab-types" rows="6" spellcheck="false"></textarea>
+              </div>
+              <div class="field">
+                <label for="vocab-categories">Categories</label>
+                <textarea id="vocab-categories" rows="6" spellcheck="false"></textarea>
+              </div>
+            </div>
+            <button id="save-vocabulary" type="button" class="secondary" disabled>Save vocabulary</button>
+          </details>
+
+          <details class="settings-card settings-disclosure">
+            <summary>Personal summary style</summary>
+            <p class="setting-help">Create <code>SUMMARY_STYLE.md</code> in your {{APP_NAME}} home folder to guide the language, emphasis, and presentation of new summaries. Use a regular UTF-8 file of up to 8192 bytes. An unreadable or invalid file must be fixed or renamed before another summary can start.</p>
+          </details>
+        </section>
+
+        <section id="settings-tasks" class="settings-section" aria-labelledby="settings-tasks-heading" hidden>
+          <h2 id="settings-tasks-heading" tabindex="-1">Tasks</h2>
+
+          <section class="settings-card" aria-labelledby="task-notifications-heading">
+            <div class="setting-row setting-row-first">
+              <div>
+                <h3 id="task-notifications-heading">Completion notifications</h3>
+                <p id="task-notifications-state" class="setting-help" role="status">Checking notification permission…</p>
+              </div>
+              <button id="task-notifications-toggle" type="button" class="secondary">Enable task notifications</button>
+            </div>
+            <p class="setting-help">Chrome asks for permission. Alerts show the outcome of new tasks in this profile and open their report.</p>
+          </section>
+
+          <section class="settings-card" aria-labelledby="task-folders-heading">
+            <h3 id="task-folders-heading">Working folders</h3>
+            <p class="setting-help">Offer project folders in the task bar. The <a href="#folders">knowledge base</a> remains the default. Removing a choice keeps its files. Queued tasks using that folder will fail before starting.</p>
+            <ul id="task-folders-list" class="plain-list settings-list"></ul>
+            <p id="task-folders-status" role="status"></p>
+            <div class="setting-actions">
+              <button id="add-task-folder" type="button" disabled>Add folder…</button>
+              <button id="refresh-task-folders" type="button" class="secondary">Refresh folders</button>
+            </div>
+          </section>
+
+          <section class="settings-card" aria-labelledby="commands-heading">
+            <div class="setting-row setting-row-first">
+              <div>
+                <h3 id="commands-heading">Saved commands</h3>
+                <p class="setting-help">Reuse instructions from the task bar. Saving a command only adds it to your list.</p>
+              </div>
+              <button id="commands-open" type="button" class="secondary" disabled>Edit commands…</button>
+            </div>
+            <div id="commands-editor" hidden>
+              <h3 id="commands-editor-heading" tabindex="-1">Edit commands</h3>
+              <p>Names start with a lowercase letter and contain up to 32 lowercase letters, digits, hyphens or underscores. The names summarize, note, save, related and log are reserved. Descriptions allow 256 characters; instructions allow 4096. Save applies the complete list.</p>
+              <div id="commands-rows"></div>
+              <button id="commands-add" type="button" class="secondary">Add command</button>
+              <div id="commands-repair" hidden>
+                <p>These saved values need repair. Edit the commands-only TOML below. The original config is backed up beside config.toml when the repair is saved. Use <code>commands = []</code> to explicitly remove all commands.</p>
+                <label for="commands-original">Preserved command values (TOML)</label>
+                <textarea id="commands-original" rows="6" readonly spellcheck="false"></textarea>
+                <label for="commands-toml">Repaired command values (TOML)</label>
+                <textarea id="commands-toml" rows="12" spellcheck="false"></textarea>
+              </div>
+              <p id="commands-status" role="status" aria-live="polite"></p>
+              <button id="commands-save" type="button">Save commands</button>
+              <button id="commands-review" type="button" class="secondary" hidden>Review current commands (keeps draft)</button>
+              <label for="commands-current" id="commands-current-label" hidden>Current saved command values (TOML)</label>
+              <textarea id="commands-current" rows="6" readonly spellcheck="false" hidden></textarea>
+              <button id="commands-cancel" type="button" class="secondary">Close without saving</button>
+            </div>
+          </section>
+        </section>
+
+        <section id="settings-diagnostics" class="settings-section" aria-labelledby="settings-diagnostics-heading" hidden>
+          <h2 id="settings-diagnostics-heading" tabindex="-1">Diagnostics</h2>
+
+          <section class="settings-card" aria-labelledby="diagnostics-heading">
+            <h3 id="diagnostics-heading">Local diagnostics</h3>
+            <p class="setting-help">Copy up to 500 recent events to troubleshoot a problem. The log uses site origins and excludes page text, titles, notes, prompts, and answers.</p>
+            <p id="diag-count" role="status">Reading diagnostics…</p>
+            <div class="setting-actions">
+              <button id="copy-diagnostics" type="button">Copy diagnostics</button>
+              <button id="clear-diagnostics" type="button" class="secondary destructive">Clear diagnostics</button>
+            </div>
+          </section>
+
+          <section class="settings-card" aria-labelledby="maintenance-heading">
+            <div class="setting-row setting-row-first">
+              <div>
+                <h3 id="maintenance-heading">Artifact files</h3>
+                <p class="setting-help">Write pending changes to generated artifact files in your home folder.</p>
+              </div>
+              <button id="refresh-artifacts" type="button" class="secondary" disabled>Update artifact files now</button>
+            </div>
+            <p id="maintenance-status" role="status"></p>
+          </section>
+
+          <section class="settings-card" aria-labelledby="build-info-heading">
+            <h3 id="build-info-heading">Build information</h3>
+            <p class="settings-build">Chrome extension <span id="build-id">{{BUILD_ID}}</span><span id="host-build"></span></p>
+          </section>
+        </section>
+      </main>
+    </div>
     <script type="module" src="options.js"></script>
   </body>
 </html>

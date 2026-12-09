@@ -1678,8 +1678,8 @@ test("visit timestamps use local time with a numeric UTC offset", () => {
   }
 });
 
-test("worker accepts messages only from the side panel and settings page", async () => {
-  for (const page of ["panel.html", "options.html"]) {
+test("worker accepts messages only from the side panel and settings page, including Settings sections", async () => {
+  for (const page of ["panel.html", "options.html", "options.html#capture", "options.html#knowledge-base-search", "options.html#draft=fixture"]) {
     const reply = await new Promise((resolve) => {
       const accepted = onMessage({ kind: "get_status" }, {
         id: chrome.runtime.id, url: chrome.runtime.getURL(page),
@@ -1690,8 +1690,10 @@ test("worker accepts messages only from the side panel and settings page", async
   }
   for (const sender of [
     { id: chrome.runtime.id, url: chrome.runtime.getURL("other.html") },
+    { id: chrome.runtime.id, url: chrome.runtime.getURL("other.html#capture") },
+    { id: chrome.runtime.id, url: chrome.runtime.getURL("options.html?view=capture#capture") },
     { id: chrome.runtime.id, url: "https://example.com/options.html" },
-    { id: "another-extension", url: "chrome-extension://another-extension/options.html" },
+    { id: "another-extension", url: "chrome-extension://another-extension/options.html#capture" },
     { id: chrome.runtime.id },
   ]) {
     let responded = false;

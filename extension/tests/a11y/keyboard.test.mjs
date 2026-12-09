@@ -137,6 +137,7 @@ test("Dismissing a summary opened from Activity returns focus to Activity", asyn
 test("optional task notifications can be enabled and disabled by keyboard without losing focus", async (t) => {
   const page = await browserFixture(t, "options");
   if (!page) return;
+  await activate(page, "#settings-link-tasks");
   const button = page.locator("#task-notifications-toggle");
   await page.locator("#task-notifications-state").filter({ hasText: "Off." }).waitFor();
   await activate(page, button, "Space");
@@ -153,6 +154,7 @@ test("optional task notifications can be enabled and disabled by keyboard withou
 test("saved task commands can be authored, removed and saved using the keyboard", async (t) => {
   const page = await browserFixture(t, "options");
   if (!page) return;
+  await activate(page, "#settings-link-tasks");
   // Native replies arrive asynchronously. Keep this read pending long enough
   // to exercise opening the editor after the activation key has returned.
   await page.evaluate(() => {
@@ -761,9 +763,11 @@ test("task slash focus and history arrows preserve drafts and never submit impli
 test("settings primary actions and adapter editor work from the keyboard", async (t) => {
   const page = await browserFixture(t, "options");
   if (!page) return;
+  await activate(page, "#settings-link-folders");
   await activate(page, "#choose-folder");
   await page.locator("#choose-folder:enabled").waitFor();
   await page.waitForFunction(() => fixture.requests.some((request) => request.type === "choose_folder"));
+  await activate(page, "#settings-link-ai");
   await activate(page, "#detect-harnesses");
   await page.locator("#detect-harnesses:enabled").waitFor();
   await page.waitForFunction(() => fixture.requests.some((request) => request.type === "discover_harnesses"));
@@ -771,6 +775,7 @@ test("settings primary actions and adapter editor work from the keyboard", async
   await activate(page, "#test-harness");
   await page.waitForFunction(() => fixture.requests.some((request) => request.type === "set_up_harness"));
   await page.locator("#test-harness:enabled").waitFor();
+  await activate(page, "#settings-link-capture");
   await activate(page, "#new-adapter");
   await focused(page, "#adapter-editor-heading");
   await audit(t, page, "options/adapter-editor");
@@ -781,8 +786,11 @@ test("settings primary actions and adapter editor work from the keyboard", async
   await activate(page, "#save-adapter");
   await page.waitForFunction(() => fixture.config.adapters.artifacts.length === 1 && document.activeElement.id === "new-adapter");
   const saved = await page.evaluate(() => fixture.requests.filter((request) => request.type === "update_config").length);
+  await activate(page, "#settings-link-ai");
+  await activate(page, "#summary-vocabulary > summary");
   await activate(page, "#save-vocabulary");
   await page.waitForFunction((before) => fixture.requests.filter((request) => request.type === "update_config").length > before, saved);
+  await activate(page, "#settings-link-diagnostics");
   await activate(page, "#copy-diagnostics");
   await page.waitForFunction(() => fixture.actions.includes("copy"));
 });

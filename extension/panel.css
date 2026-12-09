@@ -22,19 +22,7 @@
    the implicit dark canvas behind transparent warning backgrounds. */
 body { margin: 0; min-width: 280px; background: Canvas; color: CanvasText; }
 main { max-width: 520px; margin: 0 auto; padding: 18px; }
-.settings-page main { max-width: 880px; }
-body:is(.settings-page, .tasks-page) { background: var(--brauser-canvas); }
-.settings-page main > section {
-  background: var(--brauser-surface);
-  border-color: var(--brauser-edge);
-  border-radius: 12px;
-  box-shadow: var(--brauser-raised-shadow);
-  margin-block: 18px;
-}
-.settings-page main > section:nth-of-type(even) {
-  background: var(--brauser-well);
-  box-shadow: var(--brauser-recessed-shadow);
-}
+body.tasks-page { background: var(--brauser-canvas); }
 header { border-bottom: 1px solid #8885; margin-bottom: 16px; }
 h1 { font-size: 1.6rem; margin: 0; }
 h2 { font-size: 1.15rem; margin: 0 0 8px; }

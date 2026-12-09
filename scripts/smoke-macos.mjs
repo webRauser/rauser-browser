@@ -1310,6 +1310,16 @@ async function run() {
       requireCondition(await page.enabled("#choose-folder"), "Settings page is not connected to the host")));
   }
 
+  async function selectSettingsSection(section) {
+    const selector = `#settings-link-${section}`;
+    const current = `document.querySelector(${JSON.stringify(selector)}).getAttribute("aria-current") === "page"`;
+    if (!await onSettings((page) => page.evaluate(current))) {
+      await inSettings((page) => page.click(selector));
+      await waitFor(() => onSettings(async (page) =>
+        requireCondition(await page.evaluate(current), `The ${section} settings section is still hidden`)));
+    }
+  }
+
   // Page.reload can return while the old document still answers, connected
   // and holding the previous policy, so mark it and wait for an unmarked
   // document that has connected. Settings enables its controls only after
@@ -1383,6 +1393,7 @@ async function run() {
   async function setAutoSummary(enabled, dwellSecs = 0) {
     await openSettingsTab();
     await settingsConnected();
+    await selectSettingsSection("ai");
     await inSettings((page) => page.evaluate(`(() => {
       const box = document.getElementById("auto-summary-enabled");
       if (box.checked !== ${enabled}) box.click();
@@ -1601,7 +1612,7 @@ async function run() {
     });
 
     await step("First-run folder cancellation", async () => {
-      await inSettings((page) => page.click("#choose-folder"));
+      await inSettings((page) => page.click("#choose-capture-folder"));
       await userAction("In the macOS folder picker, click Cancel.", async () => {
         const status = await settingsStatus();
         if (await onSettings((page) => page.text("#folder-path")) !== "None selected") {
@@ -1623,7 +1634,7 @@ async function run() {
     await step("Choosing a folder saves it before any adapter", async () => {
       // The clipboard is the user's; only a person choosing by hand needs it.
       if (!options.headless) await commandOutput("/bin/sh", ["-c", `printf %s ${shellQuote(notes)} | pbcopy`]);
-      await inSettings((page) => page.click("#choose-folder"));
+      await inSettings((page) => page.click("#choose-capture-folder"));
       await userAction(`In the folder picker, choose any empty folder. The suggested one's path is on the clipboard: press Cmd+Shift+G, clear the box, paste, press Return, then click Open.\n  Path: ${notes}`,
         async () => {
           const reply = await hostConfig(wrapper);
@@ -1642,8 +1653,8 @@ async function run() {
             profile: "neutral", log_dir: "logs", pages_dir: "notes", later_dir: "later",
             artifacts_dir: "artifacts", summaries_dir: "summaries",
           }), `The host saved the layout ${JSON.stringify(layout)}`);
-          const status = await settingsStatus();
-          requireCondition(status?.startsWith("No site has an adapter yet."), `Settings page says: ${status}`);
+          const status = await onSettings((page) => page.text("#capture-state"));
+          requireCondition(status === "No capture sites yet", `Settings page says: ${status}`);
         }, () => pickFolder(notes));
       console.log(`  Using home folder ${notesRoot}`);
       // Settings shows the fixed layout and offers no folder names to edit.
@@ -1661,6 +1672,7 @@ async function run() {
     });
 
     await step("Knowledge base folder is chosen with the native picker", async () => {
+      await selectSettingsSection("folders");
       if (!options.headless) await commandOutput("/bin/sh", ["-c", `printf %s ${shellQuote(knowledgeBase)} | pbcopy`]);
       const expected = await realpath(knowledgeBase);
       let title = null;
@@ -1710,6 +1722,7 @@ async function run() {
     await step("Confirmed setup", async () => {
       // A site is on once it has an adapter. The fixture origin has no starter
       // draft, so this saves Add adapter's template for the typed address.
+      await selectSettingsSection("capture");
       await onSettings(async (page) => {
         await page.fill("#site-origin", siteInput);
       });
@@ -1975,6 +1988,7 @@ async function run() {
       }), { timeout: 20_000 });
       await openSettingsTab();
       await settingsConnected();
+      await selectSettingsSection("capture");
       await waitFor(() => onSettings(async (page) => {
         requireCondition(await page.hidden("#resume-capture") === false, "Settings does not show Resume capture");
         requireCondition(await page.enabled("#resume-capture"), "Resume capture is disabled");
@@ -1999,8 +2013,8 @@ async function run() {
       await waitFor(async () => {
         requireCondition((await hostConfig(wrapper)).config.capture_enabled === true,
           "Capture is not enabled in the host");
-        const status = await settingsStatus();
-        requireCondition(status?.startsWith("Capturing on sites with adapters."), `Settings page says: ${status}`);
+        const status = await onSettings((page) => page.text("#capture-state"));
+        requireCondition(status?.startsWith("Capture on · "), `Settings page says: ${status}`);
       }, { timeout: 20_000, interval: 1_000 });
       // From protocol v6, resuming saves capture back on with no native confirmation.
       requireCondition((await dialogLogLines()).length === dialogsBefore, "Resume capture opened a native dialog");
@@ -2089,6 +2103,7 @@ async function run() {
       return rows;
     }
     async function detect() {
+      await selectSettingsSection("ai");
       await inSettings(async (page) => {
         await page.evaluate('document.getElementById("status").textContent = ""');
         await page.click("#detect-harnesses");
@@ -2826,6 +2841,7 @@ async function run() {
         await openSettingsTab();
         await inSettings((page) => cdp.send("Page.reload", {}, page.sessionId));
         await settingsConnected();
+        await selectSettingsSection("capture");
         await waitFor(() => onSettings(async (page) => requireCondition(
           await page.enabled(`button[aria-label="Remove site ${aiOrigin}"]`), `Settings does not list ${aiOrigin}`)),
         { timeout: 20_000 });
@@ -3221,6 +3237,7 @@ async function run() {
       await openSettingsTab();
       await inSettings((page) => cdp.send("Page.reload", {}, page.sessionId));
       await settingsConnected();
+      await selectSettingsSection("capture");
       await waitFor(() => onSettings(async (page) => {
         requireCondition(await page.hidden("#adopted-state") === false, "Settings does not show the damaged record");
         const issue = await page.text("#adopted-issue");
@@ -3249,6 +3266,7 @@ async function run() {
       await openSettingsTab();
       await inSettings((page) => cdp.send("Page.reload", {}, page.sessionId));
       await settingsConnected();
+      await selectSettingsSection("capture");
       // The drafted site goes first, so the configured site's removal below
       // still turns capture off.
       await waitFor(() => onSettings(async (page) => requireCondition(
