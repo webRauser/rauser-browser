@@ -87,6 +87,7 @@ let consumedHandoff: string | null = null;
 const settingsSections = ["getting-started", "capture", "folders", "ai", "tasks", "diagnostics"] as const;
 type SettingsSection = typeof settingsSections[number];
 let defaultSettingsSection: SettingsSection = "capture";
+let siteAddressEdited = false;
 const settingsFeedback = new Map<SettingsSection | "all", { message: string; warning: boolean }>();
 const setupDisclosures = [
   { toggle: element("toggle-agent-setup"), controls: element("agent-setup-controls"), open: false },
@@ -2251,6 +2252,7 @@ knowledgeBaseUseNotesButton.addEventListener("click", () => void useNotesFolderA
 pauseButton.addEventListener("click", () => void pauseCapture());
 resumeButton.addEventListener("click", () => void resumeCapture());
 siteOrigin.addEventListener("input", () => {
+  siteAddressEdited = true;
   renderStarterGallery();
   updateControls();
 });
@@ -2328,7 +2330,7 @@ void (async () => {
       await reloadConfig();
       // Only a successful host read can identify first run. Explicit links and
       // any interaction with Capture while loading keep their destination.
-      const enteringSite = document.activeElement === siteOrigin || siteOrigin.value !== "";
+      const enteringSite = siteAddressEdited || document.activeElement === siteOrigin;
       if (session.config && !session.configIssue && !session.adapterIssue && !session.config.storage && !enteringSite) {
         defaultSettingsSection = "getting-started";
         if (!location.hash) showSettingsSection();

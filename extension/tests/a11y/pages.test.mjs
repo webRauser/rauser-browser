@@ -128,6 +128,21 @@ test("Getting Started leaves the site address focused if the user began typing b
   assert.equal(await page.locator('#settings-link-capture[aria-current="page"]').count(), 1);
 });
 
+test("Clearing an edited site address during startup still leaves the user in Capture", async (t) => {
+  const page = await browserFixture(t, "options", "setup", { holdHello: true });
+  if (!page) return;
+  await page.waitForFunction(() => typeof fixture.releaseHello === "function");
+  const address = page.locator("#site-origin");
+  await address.fill("https://work.example/items/42");
+  await address.clear();
+  await page.keyboard.press("Tab");
+  assert.equal(await address.evaluate((input) => document.activeElement === input), false);
+  await page.evaluate(() => fixture.releaseHello());
+  await page.locator("#choose-folder:enabled").waitFor({ state: "attached" });
+  assert.equal(await page.locator('#settings-link-capture[aria-current="page"]').count(), 1);
+  assert.equal(await address.inputValue(), "");
+});
+
 test("AI & summaries shows the agent warning before the user changes automatic summaries", async (t) => {
   const page = await browserFixture(t, "options", "configured", { hash: "#ai" });
   if (!page) return;
