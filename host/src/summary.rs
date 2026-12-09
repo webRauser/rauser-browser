@@ -2090,14 +2090,30 @@ mod tests {
             assert!(owned_summary(rendered.as_bytes(), &key), "{rendered}");
             assert!(!owned_summary(rendered.as_bytes(), &other));
             let front = frontmatter(&rendered);
+            let keys: Vec<_> = front
+                .lines()
+                .filter(|line| !line.starts_with(' '))
+                .map(|line| line.split_once(':').expect("frontmatter key").0)
+                .collect();
             assert_eq!(
-                front.lines().filter(|line| *line == "brauser:").count(),
-                1,
-                "{front}"
-            );
-            assert_eq!(
-                front.lines().filter(|line| !line.starts_with(' ')).count(),
-                14,
+                keys,
+                [
+                    "brauser",
+                    "canonical_url",
+                    "title",
+                    "summarized_at",
+                    "overview",
+                    "document_type",
+                    "category",
+                    "importance",
+                    "keywords",
+                    "tags",
+                    "tag_groups",
+                    "metadata",
+                    "read_scope",
+                    "harness",
+                    "thread",
+                ],
                 "{front}"
             );
             // No remote resource can load from the body: no `<` but the
