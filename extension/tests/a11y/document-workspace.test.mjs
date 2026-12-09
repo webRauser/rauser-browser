@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { a11yBrowser } from "../../../scripts/a11y-browser.mjs";
-import { ORIGIN, PAGE_URL, audit, focused, installChrome, routeFixturePages } from "./fixture.mjs";
+import { ORIGIN, PAGE_URL, activate, audit, focused, installChrome, routeFixturePages } from "./fixture.mjs";
 
 const FIRST = "00000000-0000-4000-8000-000000000001";
 const SECOND = "00000000-0000-4000-8000-000000000002";
@@ -16,6 +16,8 @@ test("saved Views open from the sidebar and stream both sources", async (t) => {
   const panel = await context.newPage();
   const setup = { state: "configured", runs: [], pageUrl: PAGE_URL };
   await panel.addInitScript(installChrome, { ...setup, pageName: "panel" });
+  const narrowWidth = 280;
+  await panel.setViewportSize({ width: narrowWidth, height: 800 });
   await panel.goto(ORIGIN + "/panel.html");
   const query = panel.getByRole("textbox", { name: "New View search phrase" });
   await query.fill("Aurora");
@@ -27,7 +29,34 @@ test("saved Views open from the sidebar and stream both sources", async (t) => {
   await query.fill("Delta");
   await panel.getByRole("button", { name: "Create View" }).click();
   await panel.waitForFunction(() => fixture.actions.filter((url) => url.includes("document-workspace.html#")).length === 2);
-  await panel.getByRole("button", { name: "Open Document Workspace" }).click();
+  const header = panel.locator(".panel-header");
+  const openWorkspace = header.getByRole("button", { name: "Open Document Workspace" });
+  const headerButtons = [
+    header.getByRole("button", { name: "Open Artifact Explorer" }),
+    header.getByRole("button", { name: "Open Brauser Stash" }),
+    openWorkspace,
+    header.getByRole("button", { name: "Open Brauser settings" }),
+  ];
+  const [explorer, stash, workspace, settings] = await Promise.all(headerButtons.map((button) => button.boundingBox()));
+  assert.ok(explorer && stash && workspace && settings);
+  assert.equal(explorer.y, workspace.y);
+  assert.equal(stash.y, workspace.y);
+  assert.ok(explorer.x + explorer.width <= stash.x && stash.x + stash.width <= workspace.x);
+  assert.ok(workspace.x + workspace.width <= settings.x && settings.x + settings.width <= narrowWidth);
+  assert.equal(await header.locator(".brand-text").evaluate((brand) => brand.scrollWidth <= brand.clientWidth), true);
+  await panel.evaluate(() => {
+    const createTab = chrome.tabs.create;
+    chrome.tabs.create = async () => {
+      chrome.tabs.create = createTab;
+      throw new Error("Browser refused the Workspace tab");
+    };
+  });
+  await activate(panel, openWorkspace, "Space");
+  const openStatus = panel.locator("#workspace-open-status");
+  await openStatus.filter({ hasText: "Browser refused the Workspace tab" }).waitFor();
+  await focused(panel, "#open-document-workspace");
+  await panel.keyboard.press("Space");
+  await openStatus.waitFor({ state: "hidden" });
   await panel.waitForFunction(() => fixture.actions.includes(location.origin + "/document-workspace.html"));
   const savedViews = () => panel.evaluate(async () => Object.fromEntries(
     Object.entries(await chrome.storage.local.get(null)).filter(([key]) => key.startsWith("document-view:")),
