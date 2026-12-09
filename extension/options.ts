@@ -573,6 +573,7 @@ function renderAgent(): void {
 
   harnessList.replaceChildren();
   element("detected-harnesses").hidden = harnesses.length === 0;
+  testButton.hidden = harnesses.length === 0;
   for (const [index, found] of harnesses.entries()) {
     const ready = usable(found);
     const item = document.createElement("li");
@@ -2326,8 +2327,9 @@ void (async () => {
     try {
       await reloadConfig();
       // Only a successful host read can identify first run. Explicit links and
-      // any section the user chose while loading keep their destination.
-      if (session.config && !session.configIssue && !session.adapterIssue && !session.config.storage) {
+      // any interaction with Capture while loading keep their destination.
+      const enteringSite = document.activeElement === siteOrigin || siteOrigin.value !== "";
+      if (session.config && !session.configIssue && !session.adapterIssue && !session.config.storage && !enteringSite) {
         defaultSettingsSection = "getting-started";
         if (!location.hash) showSettingsSection();
       }

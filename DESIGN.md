@@ -1659,7 +1659,7 @@ tasks, retaining the task-record downgrade rules above.
 
 The Settings rail starts with Getting Started, followed by Capture, Folders, AI & summaries, Tasks, and Diagnostics.
 On a bare Settings launch, a successful host read that confirms the home folder is missing opens Getting Started. A configured install and a configuration that needs repair open Capture.
-An explicit destination or navigation while the host connects takes precedence over the first-run destination.
+An explicit destination, navigation, or editing the site address while the host connects takes precedence over the first-run destination.
 Each section has a URL fragment and supports browser history.
 The worker accepts Settings messages from the extension's exact Settings resource with or without a fragment.
 Switching sections moves focus to the destination heading and keeps edits in the same page and config session.

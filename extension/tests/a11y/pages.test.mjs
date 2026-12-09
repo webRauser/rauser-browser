@@ -115,6 +115,28 @@ test("The first-run redirect respects a destination chosen while the host connec
   assert.equal(await page.locator("#settings-getting-started").isVisible(), false);
 });
 
+test("Getting Started leaves the site address focused if the user began typing before the host connected", async (t) => {
+  const page = await browserFixture(t, "options", "setup", { holdHello: true });
+  if (!page) return;
+  await page.waitForFunction(() => typeof fixture.releaseHello === "function");
+  const address = "https://work.example/items/42";
+  await page.locator("#site-origin").fill(address);
+  await page.evaluate(() => fixture.releaseHello());
+  await page.locator("#choose-capture-folder:enabled").waitFor();
+  await focused(page, "#site-origin");
+  assert.equal(await page.locator("#site-origin").inputValue(), address);
+  assert.equal(await page.locator('#settings-link-capture[aria-current="page"]').count(), 1);
+});
+
+test("AI & summaries shows the agent warning before the user changes automatic summaries", async (t) => {
+  const page = await browserFixture(t, "options", "configured", { hash: "#ai" });
+  if (!page) return;
+  await page.locator("#save-auto-summary:enabled").waitFor();
+  await page.locator("#harness-warning").filter({ hasText: "full access to your files" }).waitFor();
+  assert.equal(await page.locator("#test-harness").isVisible(), false);
+  assert.equal(await page.evaluate(() => fixture.requests.some(({ type }) => type === "discover_harnesses")), false);
+});
+
 test("The search deep link opens its form on a first-run install", async (t) => {
   const page = await browserFixture(t, "options", "setup", { hash: "#knowledge-base-search" });
   if (!page) return;
