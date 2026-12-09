@@ -44,7 +44,19 @@ test("saved Views open from the sidebar and stream both sources", async (t) => {
   assert.ok(explorer.x + explorer.width <= stash.x && stash.x + stash.width <= workspace.x);
   assert.ok(workspace.x + workspace.width <= settings.x && settings.x + settings.width <= narrowWidth);
   assert.equal(await header.locator(".brand-text").evaluate((brand) => brand.scrollWidth <= brand.clientWidth), true);
+  await panel.evaluate(() => {
+    const createTab = chrome.tabs.create;
+    chrome.tabs.create = async () => {
+      chrome.tabs.create = createTab;
+      throw new Error("Browser refused the Workspace tab");
+    };
+  });
   await activate(panel, openWorkspace, "Space");
+  const openStatus = panel.locator("#workspace-open-status");
+  await openStatus.filter({ hasText: "Browser refused the Workspace tab" }).waitFor();
+  await focused(panel, "#open-document-workspace");
+  await panel.keyboard.press("Space");
+  await openStatus.waitFor({ state: "hidden" });
   await panel.waitForFunction(() => fixture.actions.includes(location.origin + "/document-workspace.html"));
   const savedViews = () => panel.evaluate(async () => Object.fromEntries(
     Object.entries(await chrome.storage.local.get(null)).filter(([key]) => key.startsWith("document-view:")),

@@ -420,6 +420,8 @@ body.panel-page {
   color: var(--warning); background: var(--brauser-warning-surface); border-color: var(--brauser-warning-border);
 }
 .panel-page .status.error { color: var(--brauser-danger); background: var(--brauser-danger-well); border-color: var(--brauser-danger); }
+.panel-page #workspace-open-status { flex: none; margin: 8px 12px 0; overflow-wrap: anywhere; }
+.panel-page #workspace-open-status:empty { margin: 0; padding: 0; border: 0; }
 
 /* Cards */
 .panel-page .card {

@@ -147,6 +147,7 @@ const settingsButton = element<HTMLButtonElement>("open-settings");
 const explorerButton = element<HTMLButtonElement>("open-explorer");
 const openStashButton = element<HTMLButtonElement>("open-stash");
 const openDocumentWorkspaceButton = element<HTMLButtonElement>("open-document-workspace");
+const workspaceOpenStatus = element("workspace-open-status");
 const managementDirectory = element<HTMLElement>("management-directory");
 const managementSettingsData = element("management-settings-data");
 const managementExplorerData = element("management-explorer-data");
@@ -3195,8 +3196,9 @@ function openStash(): void {
   });
 }
 function openWorkspace(): void {
+  workspaceOpenStatus.textContent = "";
   void openDocumentWorkspace(chrome).catch((error: unknown) => {
-    show(`Could not open Document Workspace: ${describe(error)}`, true);
+    workspaceOpenStatus.textContent = `Could not open Document Workspace: ${describe(error)}`;
   });
 }
 explorerButton.addEventListener("click", openExplorer);
