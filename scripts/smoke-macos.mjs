@@ -2850,8 +2850,7 @@ async function run() {
         // Leave the second origin unconfigured, as the basic Capture Site
         // step below expects.
         await openSettingsTab();
-        await inSettings((page) => cdp.send("Page.reload", {}, page.sessionId));
-        await settingsConnected();
+        await reloadSettings();
         await selectSettingsSection("capture");
         await waitFor(() => onSettings(async (page) => requireCondition(
           await page.enabled(`button[aria-label="Remove site ${aiOrigin}"]`), `Settings does not list ${aiOrigin}`)),
@@ -3275,8 +3274,7 @@ async function run() {
 
     await step("Site removal", async () => {
       await openSettingsTab();
-      await inSettings((page) => cdp.send("Page.reload", {}, page.sessionId));
-      await settingsConnected();
+      await reloadSettings();
       await selectSettingsSection("capture");
       // The drafted site goes first, so the configured site's removal below
       // still turns capture off.
