@@ -576,7 +576,7 @@ function isLinkObservationId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 }
 
-function isStashId(value: unknown): value is string {
+function isHexDigest(value: unknown): value is string {
   return typeof value === "string" && value.length === 64 && /^[a-f0-9]{64}$/.test(value);
 }
 
@@ -600,7 +600,7 @@ function isStashSummary(value: unknown): boolean {
 
 function isStashPin(value: unknown): boolean {
   return isPlainObject(value) && hasExactKeys(value, ["pinned", "version"]) &&
-    typeof value.pinned === "boolean" && isStashId(value.version);
+    typeof value.pinned === "boolean" && isHexDigest(value.version);
 }
 
 const STASH_SEARCH_LIMITS: ReadonlySet<string> = new Set(["files", "bytes", "elapsed"]);
@@ -620,7 +620,7 @@ function isStashSearchProgress(value: unknown): value is { revision: string; lim
   const summaries = Object.hasOwn(value, "summaries_unavailable");
   return hasExactKeys(value, ["revision", ...(limited ? ["limited_by"] : []),
     ...(notes ? ["notes_unavailable"] : []), ...(summaries ? ["summaries_unavailable"] : [])]) &&
-    isStashId(value.revision) && (!limited || isOneOf(value.limited_by, STASH_SEARCH_LIMITS)) &&
+    isHexDigest(value.revision) && (!limited || isOneOf(value.limited_by, STASH_SEARCH_LIMITS)) &&
     (!notes || typeof value.notes_unavailable === "boolean") &&
     (!summaries || typeof value.summaries_unavailable === "boolean");
 }
@@ -638,9 +638,9 @@ function isStashItem(value: unknown): boolean {
   ]) &&
     (!hasIssue || (value.summary === null && isOneOf(value.summary_issue, STASH_SUMMARY_ISSUES))) &&
     (!hasPin || isStashPin(value.pin)) &&
-    (!hasReading || isStashId(value.reading_version)) &&
+    (!hasReading || isHexDigest(value.reading_version)) &&
     (!hasMatch || isStashMatch(value.search_match)) &&
-    isStashId(value.id) && isStashId(value.version) && explorerText(value.title, 300, 1) &&
+    isHexDigest(value.id) && isHexDigest(value.version) && explorerText(value.title, 300, 1) &&
     explorerWebUrl(value.url) && isBoundedString(value.saved_at, 64, 1) &&
     typeof value.done === "boolean" && (value.summary === null || isStashSummary(value.summary));
 }
@@ -653,8 +653,13 @@ function isShortlistId(value: unknown): boolean {
 function isShortlistEntry(value: unknown): value is Record<string, unknown> {
   if (!isPlainObject(value) || !isShortlistId(value.id)) return false;
   if (value.state === "ready") {
-    return hasExactKeys(value, ["id", "state", "title", "kind"]) &&
-      boundedScalars(value.title, 240, 1) && (value.kind === "knowledge" || value.kind === "summary");
+    const keys = ["id", "state", "title", "kind"];
+    if (value.document_key !== undefined) keys.push("document_key");
+    if (value.location !== undefined) keys.push("location");
+    return hasExactKeys(value, keys) && boundedScalars(value.title, 240, 1) &&
+      (value.kind === "knowledge" || value.kind === "summary") &&
+      (value.document_key === undefined || isHexDigest(value.document_key)) &&
+      (value.location === undefined || boundedScalars(value.location, 1024, 1));
   }
   return (value.state === "changed" || value.state === "unavailable") && hasExactKeys(value, ["id", "state"]);
 }
@@ -662,6 +667,64 @@ function isShortlistEntry(value: unknown): value is Record<string, unknown> {
 function isWorkspacePreview(value: Record<string, unknown>): boolean {
   return isBoundedString(value.body, 131072) &&
     (value.source_url === null || isBoundedString(value.source_url, 8192, 1)) && typeof value.truncated === "boolean";
+}
+
+function isWorkspaceHit(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  const keys = ["id", "kind", "title", "path", "snippet"];
+  if (value.document_key !== undefined) keys.push("document_key");
+  return hasExactKeys(value, keys) && isUnsignedInteger(value.id) && Number(value.id) < 1000 &&
+    (value.kind === "knowledge" || value.kind === "summary") &&
+    boundedScalars(value.title, 240, 1) && boundedScalars(value.path, 1024, 1) &&
+    boundedScalars(value.snippet, 200) && (value.document_key === undefined || isHexDigest(value.document_key));
+}
+
+function isWorkspaceEditSaved(value: Record<string, unknown>): boolean {
+  if (value.type !== "workspace_edit_saved" || value.protocol_version !== 8 ||
+      !isBoundedString(value.request_id, 128, 1) || !isHexDigest(value.revision)) return false;
+  const keys = [...MESSAGE_KEYS, "outcome", "revision"];
+  if (value.outcome === "recovery_required") {
+    if (value.recovery_path !== undefined) keys.push("recovery_path");
+    return hasExactKeys(value, keys) &&
+      (value.recovery_path === undefined || boundedScalars(value.recovery_path, 1024, 1));
+  }
+  if (value.outcome !== "saved" && value.outcome !== "unchanged") return false;
+  if (value.title !== undefined) keys.push("title");
+  if (value.body !== undefined) keys.push("body");
+  if (value.truncated !== undefined) keys.push("truncated");
+  if (value.document_key !== undefined) keys.push("document_key");
+  if (value.pins_updated !== undefined) keys.push("pins_updated");
+  return hasExactKeys(value, keys) &&
+    (value.title === undefined || boundedScalars(value.title, 240, 1)) &&
+    (value.body === undefined || isBoundedString(value.body, 131072)) &&
+    (value.truncated === undefined || typeof value.truncated === "boolean") &&
+    (value.document_key === undefined || isHexDigest(value.document_key)) &&
+    (value.pins_updated === undefined || typeof value.pins_updated === "boolean");
+}
+
+function isWorkspaceEditStatus(value: Record<string, unknown>): boolean {
+  const keys = [...MESSAGE_KEYS, "state"];
+  switch (value.state) {
+    case "unavailable":
+      return hasExactKeys(value, keys);
+    case "current":
+    case "changed":
+      if (value.revision !== undefined) keys.push("revision");
+      if (value.text !== undefined) keys.push("text");
+      return hasExactKeys(value, keys) &&
+        (value.revision === undefined || isHexDigest(value.revision)) &&
+        (value.text === undefined || isBoundedString(value.text, 262144));
+    case "saved":
+    case "recovery_required": {
+      if (value.revision !== undefined) keys.push("revision");
+      const result = value.result;
+      return hasExactKeys(value, [...keys, "result"]) && isPlainObject(result) && isWorkspaceEditSaved(result) &&
+        (value.revision === undefined || value.revision === result.revision) &&
+        (value.state === "saved" ? result.outcome !== "recovery_required" : result.outcome === "recovery_required");
+    }
+    default:
+      return false;
+  }
 }
 
 export function isResponseShape(value: Record<string, unknown>): boolean {
@@ -776,21 +839,21 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
       return hasExactKeys(value, ["type", "protocol_version", "request_id", "pin"]) && isStashPin(value.pin);
     case "stash_reading_set":
       return hasExactKeys(value, ["type", "protocol_version", "request_id", "done", "reading_version"]) &&
-        typeof value.done === "boolean" && isStashId(value.reading_version);
+        typeof value.done === "boolean" && isHexDigest(value.reading_version);
     case "stash_listed": {
       const hasOrder = Object.hasOwn(value, "pin_order");
       const hasSearch = Object.hasOwn(value, "search_progress");
       const progress = value.search_progress;
       if (!hasExactKeys(value, ["type", "protocol_version", "request_id", "items", "next",
         ...(hasOrder ? ["pin_order"] : []), ...(hasSearch ? ["search_progress"] : [])]) ||
-        (hasOrder && !isStashId(value.pin_order)) || (hasSearch && !isStashSearchProgress(progress)) ||
+        (hasOrder && !isHexDigest(value.pin_order)) || (hasSearch && !isStashSearchProgress(progress)) ||
         !isBoundedList(value.items, 20, isStashItem)) return false;
       const items = value.items as Array<{ id: string }>;
       return items.every((item) => Object.hasOwn(item, "pin") === hasOrder &&
         (hasSearch || !Object.hasOwn(item, "search_match"))) &&
         new Set(items.map((item) => item.id)).size === items.length &&
         (value.next === null || (isStashSearchProgress(progress) && progress.limited_by !== undefined
-          ? isStashId(value.next) : items.length === 20 && value.next === items.at(-1)?.id));
+          ? isHexDigest(value.next) : items.length === 20 && value.next === items.at(-1)?.id));
     }
     case "explore_artifacts_result": {
       if (!hasExactKeys(value, ["type", "protocol_version", "request_id", "items", "facets", "total", "library_total", "page"]) ||
@@ -924,17 +987,16 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
         isBoundedString(value.scan_id, 36, 36) && explorerCount(value.checked) && explorerCount(value.skipped) &&
         ["complete", "limited", "knowledge_unavailable", "summaries_unavailable"].every((key) => typeof value[key] === "boolean") &&
         (!value.limited || value.complete === true) &&
-        isBoundedList(value.items, 16, (hit) => {
-          return isPlainObject(hit) && hasExactKeys(hit, ["id", "kind", "title", "path", "snippet"]) &&
-            isUnsignedInteger(hit.id) && Number(hit.id) < 1000 &&
-            (hit.kind === "knowledge" || hit.kind === "summary") &&
-            boundedScalars(hit.title, 240, 1) && boundedScalars(hit.path, 1024, 1) && boundedScalars(hit.snippet, 200);
-        });
+        isBoundedList(value.items, 16, isWorkspaceHit);
     case "workspace_document": {
       const keys = ["type", "protocol_version", "request_id", "body", "source_url", "truncated"];
       if (value.keep_token !== undefined) keys.push("keep_token");
+      if (value.pin_token !== undefined) keys.push("pin_token");
+      if (value.editable !== undefined) keys.push("editable");
       return hasExactKeys(value, keys) && isWorkspacePreview(value) &&
-        (value.keep_token === undefined || isShortlistId(value.keep_token));
+        (value.keep_token === undefined || isShortlistId(value.keep_token)) &&
+        (value.pin_token === undefined || isShortlistId(value.pin_token)) &&
+        (value.editable === undefined || typeof value.editable === "boolean");
     }
     case "workspace_shortlist":
       return hasExactKeys(value, ["type", "protocol_version", "request_id", "items"]) &&
@@ -947,6 +1009,17 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
     case "workspace_document_kept":
     case "workspace_shortlist_removed":
       return hasExactKeys(value, ["type", "protocol_version", "request_id", "id"]) && isShortlistId(value.id);
+    case "workspace_view_pins_cleared":
+      return hasExactKeys(value, [...MESSAGE_KEYS, "view_id"]) && isShortlistId(value.view_id);
+    case "workspace_edit_canceled":
+      return hasExactKeys(value, MESSAGE_KEYS);
+    case "workspace_edit_opened":
+      return hasExactKeys(value, [...MESSAGE_KEYS, "edit_token", "revision", "text"]) &&
+        isShortlistId(value.edit_token) && isHexDigest(value.revision) && isBoundedString(value.text, 262144);
+    case "workspace_edit_saved":
+      return isWorkspaceEditSaved(value);
+    case "workspace_edit_status":
+      return isWorkspaceEditStatus(value);
     case "summary_read":
       return hasExactKeys(value, ["type", "protocol_version", "request_id", "source_url", "title", "body"]) &&
         isBoundedString(value.source_url, 8192, 1) &&

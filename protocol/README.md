@@ -877,6 +877,14 @@ and run `brauser reindex` to recover the view from the unchanged logs.
 
 The profile key selects a list. Picker grants and checked reads still govern source access. Shortlist requests make no provider calls.
 
+### Markdown Document Workspace (additive within version 8)
+
+- `search_document_workspace` accepts `browse: true` with an empty query for a bounded local enumeration. An active search API suppresses the knowledge-base file list in Browse. No Browse request reaches the API. The existing nonempty phrase contract is unchanged. A checked batch hit can carry an opaque `document_key` for matching displayed results to independently checked pins.
+- `read_workspace_document` accepts `view_id` alongside `shortlist_profile_key`. A checked local or owned-summary read can return a separate `pin_token`. Keep, List, Open and Remove accept `view_id` to address that View's pins under the same profile. Only ready scoped entries may include `location` and `document_key`. `clear_workspace_view_pins` removes references for one View and returns its `view_id`. These requests make no provider calls.
+- `begin_workspace_edit` accepts the selected scan and hit ID and a profile key. The host may advertise this action with `editable` on a checked local preview. Begin requests native permission for the particular file and returns a connection-local edit token, the full source and its revision. The source must fit the edit and native frame bounds.
+- `save_workspace_edit` compares the edit token and expected revision, and attempts to publish the supplied complete source. A `saved` or `unchanged` result can carry the verified reader preview and checked key. `pins_updated: false` signals that the source save succeeded and the separate pin update needs attention. `recovery_required` can identify a retained displaced revision by its relative path.
+- `check_workspace_edit` rechecks a connection-local edit. `current` and `changed` can carry authorized source and revision. `unavailable` discloses no source or revision. `saved` and `recovery_required` carry the matching receipt after a lost acknowledgement. `cancel_workspace_edit` ends the grant.
+
 ### Related open tabs (additive within version 8)
 
 `start_run` and `start_auto_summary` accept an optional `open_tabs` list of

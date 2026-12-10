@@ -18,12 +18,14 @@ use sha2::{Digest, Sha256};
 
 use super::error;
 use crate::config::ConfigStore;
+use crate::knowledge_search::Settings;
 use crate::layout::{ARTIFACTS_DIR, LATER_DIR, LOGS_DIR, SUMMARIES_DIR};
 use crate::presentation::plain_line;
 use crate::summary::{owned_summary, reader_content, summary_filename, summary_identity};
 use crate::vault::open_selected_root;
 use crate::vault::stash_search::{Inspection, Occupant, same_occupant};
 
+mod editor;
 mod provider;
 mod shortlist;
 
@@ -42,49 +44,105 @@ pub(super) struct Workspace {
     scan: Option<Scan>,
     provider_scan: Option<provider::Scan>,
     proof: Option<shortlist::Proof>,
+    pin_proof: Option<shortlist::Proof>,
+    edit: editor::EditState,
 }
 
 impl Workspace {
+    fn clear_preview_proofs(&mut self) {
+        self.proof = None;
+        self.pin_proof = None;
+    }
+
     pub(super) fn search(
         &mut self,
         config: &mut ConfigStore,
         request: SearchDocumentWorkspaceRequest,
     ) -> Response {
+        self.search_with(config, request, || {})
+    }
+
+    fn search_with(
+        &mut self,
+        config: &mut ConfigStore,
+        request: SearchDocumentWorkspaceRequest,
+        before_disclosure_lock: impl FnOnce(),
+    ) -> Response {
         let id = &request.request_id;
+        let browse = request.browse == Some(true);
         let query = request.query.trim();
-        if query.is_empty()
-            || query.chars().count() > 256
-            || query
-                .chars()
-                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-        {
-            return error(
-                id,
-                ErrorCode::InvalidRequest,
-                "Enter 1–256 characters to search.",
-            );
-        }
-        let query = CaseMapper::new().fold_string(query).into_owned();
+        let query = if browse {
+            if !request.query.is_empty() {
+                return error(
+                    id,
+                    ErrorCode::InvalidRequest,
+                    "Browse requires an empty query.",
+                );
+            }
+            None
+        } else {
+            if query.is_empty()
+                || query.chars().count() > 256
+                || query
+                    .chars()
+                    .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+            {
+                return error(
+                    id,
+                    ErrorCode::InvalidRequest,
+                    "Enter 1–256 characters to search.",
+                );
+            }
+            Some(CaseMapper::new().fold_string(query).into_owned())
+        };
         if !refresh_config(config) {
-            self.proof = None;
+            self.clear_preview_proofs();
             return unavailable(id);
         }
         let summaries_only = request.summaries_only.unwrap_or(false);
+        // Legacy version-8 readers reject unknown reply fields. An explicit
+        // browse flag opts in to checked document keys, including for phrases.
+        let include_document_keys = request.browse.is_some();
+        // An active or unreadable API setting leaves the summary source independent.
+        let local_knowledge_revision = if include_document_keys && !summaries_only {
+            Settings::local_revision(config)
+        } else {
+            None
+        };
+        if include_document_keys && !browse && !summaries_only && local_knowledge_revision.is_none()
+        {
+            self.clear_preview_proofs();
+            return stale(id);
+        }
+        let summaries_only = summaries_only || (browse && local_knowledge_revision.is_none());
         let roots = Roots::open(config, summaries_only);
         if let Some(cursor) = request.scan_id {
             let Some(scan) = self.scan.as_ref().filter(|scan| scan.id == cursor) else {
                 return stale(id);
             };
-            if !scan.resumable || scan.query != query || scan.summaries_only != summaries_only {
+            if !scan.resumable
+                || scan.query != query
+                || scan.summaries_only != summaries_only
+                || scan.include_document_keys != include_document_keys
+            {
                 return stale(id);
             }
-            if !scan.current(config, &roots) {
-                self.proof = None;
+            if scan.local_knowledge_revision != local_knowledge_revision
+                || !scan.current(config, &roots)
+            {
+                self.clear_preview_proofs();
                 return stale(id);
             }
         } else {
-            self.proof = None;
-            self.scan = Some(Scan::new(config, &roots, query, summaries_only));
+            self.clear_preview_proofs();
+            self.scan = Some(Scan::new(
+                config,
+                &roots,
+                query,
+                summaries_only,
+                include_document_keys,
+                local_knowledge_revision,
+            ));
         }
         let Some(scan) = &mut self.scan else {
             return stale(id);
@@ -96,11 +154,17 @@ impl Workspace {
         let batch = scan.page(id, &roots);
         if !refresh_config(config)
             || !scan.current(config, &Roots::open(config, summaries_only))
-            || !revision_matches(config, &scan.revision)
+            || !scan.disclosure_current(
+                config,
+                roots.root(Kind::Knowledge),
+                roots.root(Kind::Summary),
+                true,
+                before_disclosure_lock,
+            )
         {
             scan.locations.truncate(accepted);
             scan.resumable = false;
-            self.proof = None;
+            self.clear_preview_proofs();
             return stale(id);
         }
         Response::DocumentWorkspaceBatch(batch)
@@ -111,8 +175,17 @@ impl Workspace {
         config: &mut ConfigStore,
         request: ReadWorkspaceDocumentRequest,
     ) -> Response {
+        self.read_with(config, request, || {})
+    }
+
+    fn read_with(
+        &mut self,
+        config: &mut ConfigStore,
+        request: ReadWorkspaceDocumentRequest,
+        before_disclosure_lock: impl FnOnce(),
+    ) -> Response {
         let id = &request.request_id;
-        self.proof = None;
+        self.clear_preview_proofs();
         let profile = match request.shortlist_profile_key.as_deref() {
             Some(key) => match shortlist::profile_digest(key) {
                 Some(profile) => Some(profile),
@@ -120,6 +193,13 @@ impl Workspace {
             },
             None => None,
         };
+        if request
+            .view_id
+            .as_deref()
+            .is_some_and(|view| profile.is_none() || !shortlist::valid_uuid(view))
+        {
+            return error(id, ErrorCode::InvalidRequest, "Invalid View pin reference.");
+        }
         if let Some(scan) = &self.provider_scan
             && scan.id == request.scan_id
         {
@@ -138,7 +218,11 @@ impl Workspace {
         if !refresh_config(config) {
             return unavailable(id);
         }
-        if config.revision() != scan.revision {
+        if config.revision() != scan.revision
+            || scan.local_revision(found.kind).is_some_and(|expected| {
+                Settings::local_revision(config).as_deref() != Some(expected)
+            })
+        {
             return stale(id);
         }
         let Some((root, root_id)) = Roots::open_source(config, found.kind) else {
@@ -163,14 +247,34 @@ impl Workspace {
         };
         let proof = profile
             .and_then(|profile| shortlist::Proof::for_preview(config, profile, found, &read));
+        let pin_proof = proof
+            .as_ref()
+            .zip(request.view_id)
+            .and_then(|(proof, view_id)| proof.for_view(config, view_id));
+        // Collect editor eligibility before the final fence. Legacy v8 clients
+        // reject unfamiliar fields, so they still use the ordinary reader.
+        let editable = scan
+            .include_document_keys
+            .then(|| {
+                self.edit
+                    .preview(config, scan, request.id, &root, found, &read)
+            })
+            .flatten();
         if !refresh_config(config)
             || config.revision() != scan.revision
             || !Roots::open_source(config, found.kind)
                 .is_some_and(|(_, identity)| identity == root_id)
-            || !revision_matches(config, &scan.revision)
+            || !scan.disclosure_current(
+                config,
+                (found.kind == Kind::Knowledge).then_some(&root),
+                (found.kind == Kind::Summary).then_some(&root),
+                found.kind == Kind::Knowledge,
+                before_disclosure_lock,
+            )
         {
             return stale(id);
         }
+        self.pin_proof = pin_proof;
         self.proof = proof;
         let (body, truncated) = preview_body(document.body);
         Response::WorkspaceDocument(WorkspaceDocument {
@@ -180,6 +284,8 @@ impl Workspace {
             source_url: document.source_url,
             truncated,
             keep_token: self.proof.as_ref().map(shortlist::Proof::token),
+            pin_token: self.pin_proof.as_ref().map(shortlist::Proof::token),
+            editable,
         })
     }
 }
@@ -215,6 +321,28 @@ fn stale(id: &str) -> Response {
 
 fn digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
+}
+
+fn relative_parts(path: &Path) -> Option<Vec<String>> {
+    path.components()
+        .map(|part| match part {
+            Component::Normal(name) => name.to_str().map(str::to_owned),
+            _ => None,
+        })
+        .collect()
+}
+
+// Presentation identity only. Native reads still require a result or pin ID
+// and the current authority. This digest is unrelated to a scan cursor.
+fn document_key(
+    kind: Kind,
+    parts: &[String],
+    instance: [u8; 32],
+    revision: [u8; 32],
+) -> Option<String> {
+    let input =
+        serde_json::to_vec(&("workspace-document-v1", kind, parts, instance, revision)).ok()?;
+    Some(hex::encode(digest(&input)))
 }
 
 fn preview_body(body: &str) -> (&str, bool) {
@@ -428,8 +556,10 @@ struct Scan {
     id: String,
     revision: String,
     identity: (Option<String>, Option<String>, bool),
-    query: String,
+    query: Option<String>,
     summaries_only: bool,
+    include_document_keys: bool,
+    local_knowledge_revision: Option<String>,
     walks: [Walk; 2],
     next_walk: usize,
     locations: Vec<Location>,
@@ -446,8 +576,26 @@ struct Location {
     instance: Option<[u8; 32]>,
 }
 
+impl Location {
+    fn document_key(&self) -> Option<String> {
+        document_key(
+            self.kind,
+            &relative_parts(&self.path)?,
+            self.instance?,
+            self.digest,
+        )
+    }
+}
+
 impl Scan {
-    fn new(config: &ConfigStore, roots: &Roots, query: String, summaries_only: bool) -> Self {
+    fn new(
+        config: &ConfigStore,
+        roots: &Roots,
+        query: Option<String>,
+        summaries_only: bool,
+        include_document_keys: bool,
+        local_knowledge_revision: Option<String>,
+    ) -> Self {
         let mut skipped = 0;
         let walks = [Kind::Knowledge, Kind::Summary].map(|kind| {
             let mut walk = Walk {
@@ -474,6 +622,8 @@ impl Scan {
             identity: roots.identity(),
             query,
             summaries_only,
+            include_document_keys,
+            local_knowledge_revision,
             walks,
             next_walk: 0,
             locations: Vec::new(),
@@ -486,6 +636,75 @@ impl Scan {
 
     fn current(&self, config: &ConfigStore, roots: &Roots) -> bool {
         self.revision == config.revision() && self.identity == roots.identity()
+    }
+
+    fn local_revision(&self, kind: Kind) -> Option<&str> {
+        match kind {
+            Kind::Summary => None,
+            Kind::Knowledge => self.local_knowledge_revision.as_deref(),
+        }
+    }
+
+    fn disclosure_current(
+        &self,
+        config: &ConfigStore,
+        knowledge: Option<&Dir>,
+        summaries: Option<&Dir>,
+        check_local_mode: bool,
+        before_lock: impl FnOnce(),
+    ) -> bool {
+        if !self.include_document_keys {
+            return revision_matches(config, &self.revision);
+        }
+        // Only bounded handle checks belong under the lock. Resolve the home
+        // grant before waiting and then check both it and the summary child.
+        let summary_home = summaries.and_then(|_| Roots::configured_home(config));
+        let checked_home = summary_home.and_then(|path| {
+            open_selected_root(path, Some(config.root_identity()?))
+                .ok()
+                .map(|(dir, _)| dir)
+        });
+        before_lock();
+        let Ok(lock) = config.lock_for_read() else {
+            return false;
+        };
+        if !lock.still_names_held_file()
+            || !config
+                .disk_revision_matches_locked(&lock, &self.revision)
+                .unwrap_or(false)
+        {
+            return false;
+        }
+        if check_local_mode
+            && self
+                .local_revision(Kind::Knowledge)
+                .is_some_and(|expected| {
+                    Settings::local_revision(config).as_deref() != Some(expected)
+                })
+        {
+            return false;
+        }
+        let same =
+            |expected: &Dir, current: &Dir| same_directory(expected, current).unwrap_or(false);
+        if let Some(expected) = knowledge
+            && !config
+                .knowledge_base_dir()
+                .and_then(|path| Dir::open_ambient_dir(path, ambient_authority()).ok())
+                .is_some_and(|dir| same(expected, &dir))
+        {
+            return false;
+        }
+        let Some(expected) = summaries else {
+            return true;
+        };
+        summary_home
+            .zip(checked_home)
+            .and_then(|(path, home)| {
+                let named = Dir::open_ambient_dir(path, ambient_authority()).ok()?;
+                same(&home, &named).then_some(named)
+            })
+            .and_then(|home| open_child(&home, SUMMARIES_DIR).ok())
+            .is_some_and(|dir| same(expected, &dir))
     }
 
     fn source_identity(&self, kind: Kind) -> Option<&String> {
@@ -532,22 +751,33 @@ impl Scan {
                 self.skipped = self.skipped.saturating_add(1);
                 continue;
             };
-            let Some(snippet) = doc.match_query(&path, &self.query) else {
-                continue;
+            let snippet = match &self.query {
+                Some(query) => {
+                    let Some(snippet) = doc.match_query(&path, query) else {
+                        continue;
+                    };
+                    snippet
+                }
+                None => String::new(),
             };
-            items.push(DocumentWorkspaceHit {
-                id: self.locations.len() as u32,
-                kind,
-                path: plain_line(&path.to_string_lossy(), 1024),
-                title: doc.title,
-                snippet,
-            });
-            self.locations.push(Location {
+            let location = Location {
                 kind,
                 path,
                 digest: digest(&read.bytes),
                 instance: read.evidence.instance,
+            };
+            items.push(DocumentWorkspaceHit {
+                id: self.locations.len() as u32,
+                kind,
+                path: plain_line(&location.path.to_string_lossy(), 1024),
+                title: doc.title,
+                snippet,
+                document_key: self
+                    .include_document_keys
+                    .then(|| location.document_key())
+                    .flatten(),
             });
+            self.locations.push(location);
             self.limited = self.locations.len() == RESULT_LIMIT;
         }
         if self.limited {

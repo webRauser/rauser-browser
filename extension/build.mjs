@@ -47,6 +47,7 @@ await copyFile(join(extensionDir, "options.css"), join(outputDir, "options.css")
 await copyFile(join(extensionDir, "explorer.css"), join(outputDir, "explorer.css"));
 await copyFile(join(extensionDir, "stash.css"), join(outputDir, "stash.css"));
 await copyFile(join(extensionDir, "document-workspace.css"), join(outputDir, "document-workspace.css"));
+await copyFile(join(extensionDir, "document-workspace-editor.css"), join(outputDir, "document-workspace-editor.css"));
 await copyFile(join(extensionDir, "task-notification.png"), join(outputDir, "task-notification.png"));
 await mkdir(join(outputDir, "vendor"));
 await writeFile(join(outputDir, "vendor", "readability.js"), readability);
@@ -57,6 +58,7 @@ await copyFile(join(markdownItDir, "LICENSE"), join(outputDir, "vendor", "markdo
 for (const name of [
   "adapter-repair-settings.js",
   "explorer.js", "explorer-model.js", "explorer-handoff.js", "stash.js", "document-views.js", "document-workspace.js",
+  "document-workspace-editor.js",
   "knowledge-search-settings.js",
   "task-command-settings.js",
   "sharing-drafts.js", "sharing-draft-panel.js",
