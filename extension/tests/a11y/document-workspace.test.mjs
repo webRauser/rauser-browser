@@ -1450,6 +1450,150 @@ test("Workspace keeps a conflicted draft and verifies a lost save receipt", { ti
   assert.equal(editSaves(calls).length, 2, "Check confirms the receipt without writing again");
 });
 
+test("Workspace Save before switching rows refreshes the current View and opens the next checked document", { timeout: 30_000 }, async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const updated = { title: "Updated relay decision", body: "# Updated relay decision", key: "e".repeat(64) };
+  const nextKey = "f".repeat(64);
+  const refreshedScan = "00000000-0000-4000-8000-000000000003";
+  const draft = COMPLETE_SOURCE.replace("Final source line.", "Approved relay changes.");
+  let saved = false;
+  let activeScan = FIRST;
+  const editor = markdownHost((request) => {
+    if (request.type !== "save_workspace_edit") return;
+    saved = true;
+    return { type: "workspace_edit_saved", outcome: "saved", revision: SAVED_REVISION,
+      title: updated.title, body: updated.body, document_key: updated.key, truncated: false };
+  });
+  const host = {
+    request(request, port, proofs) {
+      if (request.type === "search_document_workspace" && request.query === GATE_VIEW) {
+        assert.equal(request.scan_id, null);
+        activeScan = saved ? refreshedScan : FIRST;
+        const note = saved ? updated : { ...NOTE, key: NOTE_KEY };
+        return { ...viewBatch(GATE_VIEW, [
+          { ...hit(0, "knowledge", note.title), document_key: note.key },
+          { ...hit(saved ? 2 : 1, "summary", SUMMARY.title), document_key: nextKey },
+        ]), scan_id: activeScan };
+      }
+      if (request.type === "read_workspace_document" && [FIRST, refreshedScan].includes(request.scan_id)) {
+        if (request.scan_id !== activeScan) {
+          return { type: "error", code: "conflict", message: "The original result belongs to the previous scan." };
+        }
+        if (request.id === (activeScan === FIRST ? 1 : 2)) {
+          return { type: "workspace_document", body: SUMMARY.body, source_url: SUMMARY.source_url, truncated: false };
+        }
+        if (activeScan === refreshedScan && request.id === 0) {
+          return { type: "workspace_document", body: updated.body, source_url: null, truncated: false };
+        }
+      }
+      return editor.request(request, port, proofs);
+    },
+  };
+  const { page, calls } = await shortlistPage(t, context, host, FIRST, { seed: true });
+  const next = viewRow(page, SUMMARY);
+  const savedRow = viewRow(page, updated);
+  const viewURL = page.url();
+  await openMarkdown(page);
+  await markdownSource(page).fill(draft);
+  await next.click();
+  await page.getByRole("dialog", { name: "Unsaved changes" }).getByRole("button", { name: "Save", exact: true }).click();
+  await editorRegion(page).waitFor({ state: "hidden" });
+  await readFact(page, SUMMARY);
+  await savedRow.waitFor();
+  await readFact(page, SUMMARY);
+  assert.equal(await next.getAttribute("aria-current"), "true");
+  assert.equal(page.url(), viewURL);
+  assert.deepEqual(editSaves(calls), [[BASE_REVISION, draft]]);
+  assert.ok(calls.some(({ response }) => response?.type === "document_workspace_batch" && response.scan_id === refreshedScan));
+
+  const chooser = page.getByLabel("Saved View");
+  await chooser.selectOption(SECOND);
+  await page.getByRole("heading", { name: WITNESS_VIEW, exact: true }).waitFor();
+  await chooser.selectOption(FIRST);
+  await savedRow.click();
+  await page.locator("#preview-document").getByRole("heading", { name: updated.title, exact: true }).waitFor();
+  assert.equal(page.url(), viewURL);
+
+  const cold = await shortlistPage(t, context, host, "shortlist", { blockViewReads: true });
+  await cold.page.getByText("Keep documents from a preview to find them here.", { exact: true }).waitFor();
+  assert.deepEqual(cold.calls.map(({ request }) => [request.type, request.view_id]), [["list_workspace_shortlist", undefined]]);
+  assert.equal(await cold.page.evaluate(() => fixture.viewReads), 0);
+});
+
+test("Workspace keeps the draft and reports an internal Save refusal after Check confirms the current revision", async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const refusal = "Could not stage the replacement Markdown.";
+  const draft = COMPLETE_SOURCE + "\nKeep this unsaved relay decision.\n";
+  const host = markdownHost((request) => {
+    if (request.type === "save_workspace_edit") return { type: "error", code: "internal", message: refusal };
+    if (request.type === "check_workspace_edit") {
+      return { type: "workspace_edit_status", state: "current", revision: BASE_REVISION };
+    }
+  });
+  const { page, calls } = await shortlistPage(t, context, host, FIRST, { seed: true });
+  const source = markdownSource(page);
+  await openMarkdown(page);
+  await source.fill(draft);
+  await editorButton(page, "Save").click();
+  await waitForReply(page, "check_workspace_edit");
+  await source.waitFor();
+  assert.equal(await source.inputValue(), draft);
+  assert.equal(await source.isEditable(), true);
+  assert.equal(await editorButton(page, "Save").isEnabled(), true);
+  assert.deepEqual(editSaves(calls), [[BASE_REVISION, draft]]);
+  const messages = await editorRegion(page).getByRole("status").allTextContents();
+  assert.match(messages.join(" "), /Could not stage the replacement Markdown\./u);
+});
+
+for (const action of ["Check", "Copy draft"]) {
+  test(`Workspace ${action} keeps a reconciled draft editable when the host repeats the accepted revision`, async (t) => {
+    const browser = await a11yBrowser(t);
+    if (!browser) return;
+    t.after(() => browser.close());
+    const context = await shortlistContext(t, browser);
+    const draft = COMPLETE_SOURCE + "\nA proposed relay change.\n";
+    const reconciled = LATEST_SOURCE + "\nA reconciled relay change.\n";
+    const host = markdownHost((request) => {
+      if (request.type === "check_workspace_edit") {
+        return { type: "workspace_edit_status", state: "changed", revision: CHANGED_REVISION, text: LATEST_SOURCE };
+      }
+      if (request.type === "save_workspace_edit") {
+        return { type: "workspace_edit_saved", outcome: "saved", revision: SAVED_REVISION, title: NOTE.title,
+          body: "# Reconciled decision", document_key: NOTE_KEY, truncated: false };
+      }
+    });
+    const { page, calls } = await shortlistPage(t, context, host, FIRST, { seed: true });
+    const source = markdownSource(page);
+    const latest = editorRegion(page).getByRole("textbox", { name: "Latest Markdown on disk", exact: true });
+    await openMarkdown(page);
+    await source.fill(draft);
+    await editorButton(page, "Check").click();
+    await latest.waitFor();
+    assert.equal(await latest.inputValue(), LATEST_SOURCE);
+    await editorButton(page, "Reconcile draft").click();
+    await source.fill(reconciled);
+    await editorButton(page, action).click();
+    await waitForReply(page, "check_workspace_edit", 2);
+    // Copy completes asynchronously after the host has checked the revision.
+    await editorButton(page, "Check").and(page.locator(":enabled")).waitFor();
+    assert.equal(await source.inputValue(), reconciled);
+    assert.equal(await source.isEditable(), true, `${action} of the already accepted revision must leave the draft editable`);
+    assert.equal(await latest.isVisible(), false);
+    assert.deepEqual(await page.evaluate(() => fixture.copied), action === "Copy draft" ? [reconciled] : []);
+    const finalDraft = reconciled + "A final detail.\n";
+    await source.fill(finalDraft);
+    await editorButton(page, "Save").click();
+    await page.locator("#preview-document").getByRole("heading", { name: "Reconciled decision" }).waitFor();
+    assert.deepEqual(editSaves(calls), [[CHANGED_REVISION, finalDraft]]);
+  });
+}
+
 test("Workspace keeps the reader and View when an old host refuses Browse, Edit and pin clearing", async (t) => {
   const browser = await a11yBrowser(t);
   if (!browser) return;
