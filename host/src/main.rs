@@ -51,7 +51,7 @@ fn process_kind(command: Option<&str>) -> diag::Process {
     match command {
         None | Some("serve") => diag::Process::Host,
         Some(origin) if origin.starts_with("chrome-extension://") => diag::Process::Host,
-        Some(command) if command == dialog::PICK_FOLDER_COMMAND => diag::Process::Host,
+        Some(command) if dialog::is_picker_command(command) => diag::Process::Host,
         #[cfg(unix)]
         Some(service::COMMAND) => diag::Process::Service,
         Some(_) => diag::Process::Cli,
@@ -89,7 +89,7 @@ fn run() -> Result<()> {
         Some(service::COMMAND) => service::run(args),
         #[cfg(not(unix))]
         Some("service") => bail!("the Brauser service is not supported on Windows"),
-        Some(command @ dialog::PICK_FOLDER_COMMAND) => dialog::run_child_command(command),
+        Some(command) if dialog::is_picker_command(command) => dialog::run_child_command(command),
         Some(origin) if origin.starts_with("chrome-extension://") => serve(),
         Some(other) => bail!("unknown command or browser origin: {other}"),
     }

@@ -28,6 +28,11 @@ use rfd::FileDialog;
 
 /// Internal subcommand name. It is not a supported CLI surface.
 pub const PICK_FOLDER_COMMAND: &str = "__dialog-pick-folder";
+pub const PICK_MARKDOWN_COMMAND: &str = "__dialog-pick-markdown";
+
+pub fn is_picker_command(command: &str) -> bool {
+    matches!(command, PICK_FOLDER_COMMAND | PICK_MARKDOWN_COMMAND)
+}
 
 /// How long a dialog may stay open. The extension waits five minutes for a
 /// dialog reply, so the host closes the dialog and answers first; an answer
@@ -48,10 +53,20 @@ pub fn pick_folder(title: &str) -> Result<Option<PathBuf>> {
     parse_pick_reply(&reply)
 }
 
+/// The initial directory is selected by the host. The caller verifies the
+/// picked file independently before opening it for editing.
+#[cfg(target_os = "macos")]
+pub(crate) fn pick_markdown(directory: &std::path::Path) -> Result<Option<PathBuf>> {
+    let input = directory
+        .to_str()
+        .context("initial picker directory is not valid UTF-8")?;
+    parse_pick_reply(&run_child(PICK_MARKDOWN_COMMAND, input)?)
+}
+
 /// Entry point for the child process. Reads its request from stdin and
-/// writes a single-line reply to stdout.
+/// writes its reply to stdout.
 pub fn run_child_command(command: &str) -> Result<()> {
-    if command != PICK_FOLDER_COMMAND {
+    if !is_picker_command(command) {
         bail!("unknown dialog command: {command}");
     }
     let input = read_request(&mut std::io::stdin().lock())?;
@@ -61,12 +76,21 @@ pub fn run_child_command(command: &str) -> Result<()> {
         let reply = scripted::answer(&directory, command, &input, scripted::ANSWER_TIMEOUT)?;
         return write_reply(&reply);
     }
-    let reply = match FileDialog::new().set_title(input.trim()).pick_folder() {
+    let selected = if command == PICK_MARKDOWN_COMMAND {
+        FileDialog::new()
+            .set_title("Choose the Markdown file to edit in Brauser")
+            .set_directory(&input)
+            .add_filter("Markdown", &["md", "markdown"])
+            .pick_file()
+    } else {
+        FileDialog::new().set_title(input.trim()).pick_folder()
+    };
+    let reply = match selected {
         Some(path) => {
             let path = path
                 .into_os_string()
                 .into_string()
-                .map_err(|_| anyhow::anyhow!("selected folder path is not valid UTF-8"))?;
+                .map_err(|_| anyhow::anyhow!("selected path is not valid UTF-8"))?;
             format!("{PICKED_PREFIX}{path}")
         }
         None => CANCELED.to_owned(),
@@ -173,13 +197,19 @@ fn wait_for_reply(child: &mut Child, input: &str, timeout: Duration) -> Result<S
     std::thread::spawn(move || {
         let mut reply = String::new();
         let result = stdout
-            .take(MAX_CHILD_OUTPUT_BYTES)
+            .take(MAX_CHILD_OUTPUT_BYTES + 1)
             .read_to_string(&mut reply)
             .map(|_| reply);
         let _ = sender.send(result);
     });
     let reply = match receiver.recv_timeout(timeout) {
-        Ok(result) => result.context("reading dialog reply")?,
+        Ok(result) => {
+            let reply = result.context("reading dialog reply")?;
+            if reply.len() as u64 > MAX_CHILD_OUTPUT_BYTES {
+                bail!("native dialog reply exceeds the size limit");
+            }
+            reply
+        }
         Err(mpsc::RecvTimeoutError::Timeout) => {
             bail!("native dialog was not answered in time and was closed")
         }
@@ -199,7 +229,7 @@ fn parse_pick_reply(reply: &str) -> Result<Option<PathBuf>> {
     }
     match reply.strip_prefix(PICKED_PREFIX) {
         Some(path) if !path.is_empty() => Ok(Some(PathBuf::from(path))),
-        _ => bail!("native folder picker returned an unexpected reply"),
+        _ => bail!("native picker returned an unexpected reply"),
     }
 }
 
@@ -223,7 +253,7 @@ pub mod scripted {
     use anyhow::{Context, Result, bail};
     use serde::{Deserialize, Serialize};
 
-    use super::{PICK_FOLDER_COMMAND, parse_pick_reply};
+    use super::{PICK_FOLDER_COMMAND, PICK_MARKDOWN_COMMAND, parse_pick_reply};
     use crate::brand::SCRIPTED_DIALOGS_ENV;
 
     pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
@@ -274,6 +304,7 @@ pub mod scripted {
     fn dialog_name(command: &str) -> Result<&'static str> {
         match command {
             PICK_FOLDER_COMMAND => Ok("pick-folder"),
+            PICK_MARKDOWN_COMMAND => Ok("pick-markdown"),
             other => bail!("unknown dialog command: {other}"),
         }
     }

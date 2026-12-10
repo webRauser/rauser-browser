@@ -68,7 +68,15 @@ export function installChrome({ state, runs, pageUrl, pageName, pageTitle = "Wor
         }
         storageChanged.fire(changes, areaName);
       },
-      async remove(keys) { for (const key of Array.isArray(keys) ? keys : [keys]) delete data[key]; },
+      async remove(keys) {
+        const changes = {};
+        for (const key of Array.isArray(keys) ? keys : [keys]) {
+          if (!Object.hasOwn(data, key)) continue;
+          changes[key] = { oldValue: data[key] };
+          delete data[key];
+        }
+        if (Object.keys(changes).length) storageChanged.fire(changes, areaName);
+      },
     };
   };
   const configured = state !== "setup";

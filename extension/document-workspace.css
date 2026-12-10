@@ -22,7 +22,8 @@ h1 { font-size: 24px; line-height: 1.15; }
 h2 { font-size: 16px; }
 h3 { font-size: 12px; color: var(--brauser-accent-text); }
 a { color: var(--brauser-accent-text); }
-button, select {
+button, select, input {
+  min-inline-size: 0;
   min-block-size: 36px;
   border: 1px solid var(--brauser-control-edge);
   border-radius: 8px;
@@ -44,18 +45,23 @@ button:hover:enabled { background: var(--brauser-hover); }
 .workspace-header { justify-content: space-between; }
 .workspace-controls select { max-inline-size: min(32ch, 100%); }
 #view-controls { min-inline-size: 0; }
-.workspace-status {
-  min-block-size: 42px;
-  padding-block: 10px;
+#view-status {
+  display: grid;
+  gap: 6px;
+  margin-block: 14px 12px;
+  overflow-wrap: anywhere;
 }
-#workspace-provider-status {
-  min-block-size: 0;
-  padding-block: 0 10px;
+#workspace-query {
+  flex: 1 1 22ch;
+  max-inline-size: 48ch;
 }
+#workspace-folder-settings { justify-self: start; }
+.workspace-status:empty { display: none; }
+#view-status[hidden] + .workspace { margin-block-start: 12px; }
 .workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(235px, 320px) minmax(0, 1fr);
+  grid-template-columns: minmax(245px, 360px) minmax(0, 1fr);
   gap: 12px;
   min-block-size: 0;
 }
@@ -69,14 +75,34 @@ button:hover:enabled { background: var(--brauser-hover); }
   border-radius: 12px;
   background: var(--brauser-surface);
 }
-.document-library > h2, .document-reader > header {
+.document-library > h2, .document-reader > header, .library-heading {
   padding: 12px 16px;
   border-block-end: 1px solid var(--brauser-edge);
 }
+.library-heading { overflow-wrap: anywhere; }
+.result-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 10px;
+  margin-block: 8px;
+}
+.result-controls > label:first-child, .filter-controls { grid-column: 1 / -1; }
+.filter-controls { display: flex; gap: 6px; }
+.filter-controls input { flex: 1; }
 .document-reader > header { overflow-wrap: anywhere; }
 .reader-actions:has(> :not([hidden])), #keep-status:not(:empty) { margin-block-start: 8px; }
 #shortlist-heading:focus-visible { outline-offset: -3px; }
-#shortlist-retry { margin-block-start: 8px; }
+#shortlist-retry, #workspace-recheck-pins { margin-block-start: 8px; }
+.pins-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pins-heading + p { margin-inline: 8px; }
+#workspace-pins, #workspace-empty { margin-block-end: 12px; }
 .shortlist-entry {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -87,7 +113,7 @@ button:hover:enabled { background: var(--brauser-hover); }
 .shortlist-entry > div { padding: 5px 10px; overflow-wrap: anywhere; }
 .shortlist-entry > .shortlist-entry-main { padding: 0; }
 .shortlist-entry-main > .document-path { padding-inline: 11px; }
-.shortlist-entry [aria-disabled="true"], #workspace-keep[aria-disabled="true"] { opacity: .7; }
+.shortlist-entry [aria-disabled="true"], .reader-actions [aria-disabled="true"], dialog [aria-disabled="true"] { opacity: .7; }
 .results-scroll, .reader-scroll {
   overflow: auto;
   padding: 12px;
@@ -131,9 +157,33 @@ button:hover:enabled { background: var(--brauser-hover); }
 #preview-document :is(th, td) { padding: 5px 9px; border: 1px solid var(--brauser-edge); }
 #preview-document blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--brauser-accent-border); }
 
+#workspace-view-dialog {
+  inline-size: min(420px, calc(100% - 24px));
+  padding: 18px;
+  border: 1px solid var(--brauser-edge);
+  border-radius: 12px;
+  background: var(--brauser-surface);
+  color: CanvasText;
+  overflow-wrap: anywhere;
+}
+#workspace-view-dialog::backdrop { background: rgb(0 0 0 / .5); }
+#workspace-view-form, #workspace-view-fields { display: grid; gap: 8px; }
+#workspace-view-form { margin-block-start: 12px; }
+#workspace-view-dialog-status:empty { display: none; }
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 @media (max-width: 700px) {
   main { block-size: auto; }
   .workspace { display: flex; flex-direction: column; block-size: auto; }
+  .workspace:not([data-reader-open]) > .document-reader,
+  .workspace:is([data-reader-open], [data-editing]) > .document-library { display: none; }
   .results-scroll { max-block-size: 37dvh; }
   .reader-scroll { min-block-size: 30dvh; }
 }

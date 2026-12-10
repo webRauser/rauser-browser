@@ -1378,6 +1378,7 @@ export interface SearchDocumentWorkspaceRequest {
   query: string;
   scan_id: string | null;
   summaries_only?: boolean;
+  browse?: boolean;
 }
 
 export interface DocumentWorkspaceBatch {
@@ -1400,6 +1401,7 @@ export interface DocumentWorkspaceHit {
   title: string;
   path: string;
   snippet: string;
+  document_key?: string;
 }
 
 export type DocumentWorkspaceKind = "knowledge" | "summary";
@@ -1411,6 +1413,7 @@ export interface ReadWorkspaceDocumentRequest {
   scan_id: string;
   id: number;
   shortlist_profile_key?: string;
+  view_id?: string;
 }
 
 export interface WorkspaceDocument {
@@ -1421,6 +1424,8 @@ export interface WorkspaceDocument {
   source_url: string | null;
   truncated: boolean;
   keep_token?: string;
+  pin_token?: string;
+  editable?: boolean;
 }
 
 export interface KeepWorkspaceDocumentRequest {
@@ -1429,6 +1434,7 @@ export interface KeepWorkspaceDocumentRequest {
   request_id: string;
   profile_key: string;
   keep_token: string;
+  view_id?: string;
 }
 
 export interface ListWorkspaceShortlistRequest {
@@ -1436,6 +1442,7 @@ export interface ListWorkspaceShortlistRequest {
   protocol_version: 8;
   request_id: string;
   profile_key: string;
+  view_id?: string;
 }
 
 export interface OpenWorkspaceShortlistItemRequest {
@@ -1444,6 +1451,7 @@ export interface OpenWorkspaceShortlistItemRequest {
   request_id: string;
   profile_key: string;
   id: string;
+  view_id?: string;
 }
 
 export interface RemoveWorkspaceShortlistItemRequest {
@@ -1452,6 +1460,7 @@ export interface RemoveWorkspaceShortlistItemRequest {
   request_id: string;
   profile_key: string;
   id: string;
+  view_id?: string;
 }
 
 export interface WorkspaceDocumentKept {
@@ -1485,11 +1494,103 @@ export interface WorkspaceShortlistRemoved {
   id: string;
 }
 
+export interface ClearWorkspaceViewPinsRequest {
+  type: "clear_workspace_view_pins";
+  protocol_version: 8;
+  request_id: string;
+  profile_key: string;
+  view_id: string;
+}
+
+export interface WorkspaceViewPinsCleared {
+  type: "workspace_view_pins_cleared";
+  protocol_version: 8;
+  request_id: string;
+  view_id: string;
+}
+
+export interface BeginWorkspaceEditRequest {
+  type: "begin_workspace_edit";
+  protocol_version: 8;
+  request_id: string;
+  scan_id: string;
+  id: number;
+  profile_key: string;
+}
+
+export interface WorkspaceEditOpened {
+  type: "workspace_edit_opened";
+  protocol_version: 8;
+  request_id: string;
+  edit_token: string;
+  revision: string;
+  text: string;
+}
+
+export interface SaveWorkspaceEditRequest {
+  type: "save_workspace_edit";
+  protocol_version: 8;
+  request_id: string;
+  edit_token: string;
+  expected_revision: string;
+  text: string;
+}
+
+export type WorkspaceEditOutcome = "saved" | "unchanged" | "recovery_required";
+
+export interface WorkspaceEditSaved {
+  type: "workspace_edit_saved";
+  protocol_version: 8;
+  request_id: string;
+  outcome: WorkspaceEditOutcome;
+  revision: string;
+  title?: string;
+  body?: string;
+  truncated?: boolean;
+  document_key?: string;
+  pins_updated?: boolean;
+  recovery_path?: string;
+}
+
+export interface CheckWorkspaceEditRequest {
+  type: "check_workspace_edit";
+  protocol_version: 8;
+  request_id: string;
+  edit_token: string;
+}
+
+export type WorkspaceEditState = "current" | "changed" | "unavailable" | "saved" | "recovery_required";
+
+export interface WorkspaceEditStatus {
+  type: "workspace_edit_status";
+  protocol_version: 8;
+  request_id: string;
+  state: WorkspaceEditState;
+  revision?: string;
+  text?: string;
+  result?: WorkspaceEditSaved;
+}
+
+export interface CancelWorkspaceEditRequest {
+  type: "cancel_workspace_edit";
+  protocol_version: 8;
+  request_id: string;
+  edit_token: string;
+}
+
+export interface WorkspaceEditCanceled {
+  type: "workspace_edit_canceled";
+  protocol_version: 8;
+  request_id: string;
+}
+
 export interface WorkspaceShortlistEntry {
   id: string;
   state: WorkspaceShortlistState;
   title?: string;
   kind?: DocumentWorkspaceKind;
+  document_key?: string;
+  location?: string;
 }
 
 export type WorkspaceShortlistState = "ready" | "changed" | "unavailable";
@@ -1837,6 +1938,6 @@ export interface TaskFoldersListed {
   folders: TaskFolderChoice[];
 }
 
-export type Request = SearchDocumentWorkspaceRequest | ReadWorkspaceDocumentRequest | KeepWorkspaceDocumentRequest | ListWorkspaceShortlistRequest | OpenWorkspaceShortlistItemRequest | RemoveWorkspaceShortlistItemRequest | GetKnowledgeSearchRequest | SetKnowledgeSearchRequest | SearchKnowledgeBaseRequest | StageOutboundLinksRequest | PublishOutboundLinksRequest | DrainOutboundLinksRequest | RecordOutboundLinksRequest | StashPageRequest | ListStashRequest | CompleteStashRequest | SetStashPinRequest | SetStashReadingRequest | ExploreArtifactsRequest | GetArtifactContextRequest | SaveEvidenceRequest | GetAdapterRepairRequest | ReplaceAdaptersRequest | HelloRequest | GetConfigRequest | UpdateConfigRequest | ChooseFolderRequest | RecordVisitRequest | RecordActivityRequest | RecordBatchRequest | RecordWhyRequest | LoadNoteRequest | SaveNoteRequest | UseArtifactNoteRequest | ViewOlderNoteRequest | ListPreservedNotesRequest | ViewPreservedNoteRequest | GetArtifactRequest | ListArtifactsRequest | WorklogRequest | RefreshArtifactsRequest | DiscoverHarnessesRequest | SetUpHarnessRequest | StartRunRequest | GetRunRequest | ListRunsRequest | CancelRunRequest | RetrySaveRequest | OpenPathRequest | OpenSummaryRequest | ReadSummaryRequest | GetAgentEnvRequest | DraftSiteRequest | StartSiteDraftRequest | StartTaskRequest | ListTaskCommandsRequest | GetTaskCommandSettingsRequest | SaveTaskCommandsRequest | SaveTaskNoteRequest | StartAutoSummaryRequest | CheckSiteDraftRequest | WorklogReportRequest | WorklogChoicesRequest | WorklogFocusChoicesRequest | CheckCaptureSiteRequest | GetSiteRestoreRequest | ForgetAdoptedContractsRequest | ServiceHelloRequest | ListTaskFoldersRequest | AddTaskFolderRequest | RemoveTaskFolderRequest;
+export type Request = SearchDocumentWorkspaceRequest | ReadWorkspaceDocumentRequest | KeepWorkspaceDocumentRequest | ListWorkspaceShortlistRequest | OpenWorkspaceShortlistItemRequest | RemoveWorkspaceShortlistItemRequest | ClearWorkspaceViewPinsRequest | BeginWorkspaceEditRequest | SaveWorkspaceEditRequest | CheckWorkspaceEditRequest | CancelWorkspaceEditRequest | GetKnowledgeSearchRequest | SetKnowledgeSearchRequest | SearchKnowledgeBaseRequest | StageOutboundLinksRequest | PublishOutboundLinksRequest | DrainOutboundLinksRequest | RecordOutboundLinksRequest | StashPageRequest | ListStashRequest | CompleteStashRequest | SetStashPinRequest | SetStashReadingRequest | ExploreArtifactsRequest | GetArtifactContextRequest | SaveEvidenceRequest | GetAdapterRepairRequest | ReplaceAdaptersRequest | HelloRequest | GetConfigRequest | UpdateConfigRequest | ChooseFolderRequest | RecordVisitRequest | RecordActivityRequest | RecordBatchRequest | RecordWhyRequest | LoadNoteRequest | SaveNoteRequest | UseArtifactNoteRequest | ViewOlderNoteRequest | ListPreservedNotesRequest | ViewPreservedNoteRequest | GetArtifactRequest | ListArtifactsRequest | WorklogRequest | RefreshArtifactsRequest | DiscoverHarnessesRequest | SetUpHarnessRequest | StartRunRequest | GetRunRequest | ListRunsRequest | CancelRunRequest | RetrySaveRequest | OpenPathRequest | OpenSummaryRequest | ReadSummaryRequest | GetAgentEnvRequest | DraftSiteRequest | StartSiteDraftRequest | StartTaskRequest | ListTaskCommandsRequest | GetTaskCommandSettingsRequest | SaveTaskCommandsRequest | SaveTaskNoteRequest | StartAutoSummaryRequest | CheckSiteDraftRequest | WorklogReportRequest | WorklogChoicesRequest | WorklogFocusChoicesRequest | CheckCaptureSiteRequest | GetSiteRestoreRequest | ForgetAdoptedContractsRequest | ServiceHelloRequest | ListTaskFoldersRequest | AddTaskFolderRequest | RemoveTaskFolderRequest;
 
-export type Response = DocumentWorkspaceBatch | KnowledgeSearchStatus | KnowledgeSearchResults | WorkspaceDocument | WorkspaceDocumentKept | WorkspaceShortlist | WorkspaceShortlistDocument | WorkspaceShortlistRemoved | OutboundLinksStaged | OutboundLinksDrained | OutboundLinksRecorded | StashPageResult | StashListed | StashCompleted | StashPinSet | StashReadingSet | ExploreArtifactsResult | ArtifactContextResult | EvidenceSaved | TaskCommandsListed | TaskCommandSettings | AdapterRepairLoaded | PreservedNotesListed | HelloResult | ConfigResult | ConfigUpdated | FolderChosen | VisitRecorded | ActivityRecorded | BatchRecorded | WhyRecorded | NoteLoaded | NoteSaved | TaskNoteSaved | NoteConflict | ArtifactResult | ArtifactListResult | WorklogResult | ArtifactsRefreshed | HarnessesDiscovered | RunStarted | AutoSummarySkippedResponse | RunFetched | RunsListed | RunUpdated | PathOpened | SummaryOpened | SummaryRead | AgentEnvListed | SiteDrafted | SiteDraftChecked | WorklogReported | WorklogChoicesResult | WorklogFocusChoicesResult | CaptureSiteChecked | SiteRestoreLoaded | ServiceReady | ErrorResponse | TaskFoldersListed;
+export type Response = DocumentWorkspaceBatch | KnowledgeSearchStatus | KnowledgeSearchResults | WorkspaceDocument | WorkspaceDocumentKept | WorkspaceShortlist | WorkspaceShortlistDocument | WorkspaceShortlistRemoved | WorkspaceViewPinsCleared | WorkspaceEditOpened | WorkspaceEditSaved | WorkspaceEditStatus | WorkspaceEditCanceled | OutboundLinksStaged | OutboundLinksDrained | OutboundLinksRecorded | StashPageResult | StashListed | StashCompleted | StashPinSet | StashReadingSet | ExploreArtifactsResult | ArtifactContextResult | EvidenceSaved | TaskCommandsListed | TaskCommandSettings | AdapterRepairLoaded | PreservedNotesListed | HelloResult | ConfigResult | ConfigUpdated | FolderChosen | VisitRecorded | ActivityRecorded | BatchRecorded | WhyRecorded | NoteLoaded | NoteSaved | TaskNoteSaved | NoteConflict | ArtifactResult | ArtifactListResult | WorklogResult | ArtifactsRefreshed | HarnessesDiscovered | RunStarted | AutoSummarySkippedResponse | RunFetched | RunsListed | RunUpdated | PathOpened | SummaryOpened | SummaryRead | AgentEnvListed | SiteDrafted | SiteDraftChecked | WorklogReported | WorklogChoicesResult | WorklogFocusChoicesResult | CaptureSiteChecked | SiteRestoreLoaded | ServiceReady | ErrorResponse | TaskFoldersListed;
