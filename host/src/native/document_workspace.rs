@@ -25,6 +25,7 @@ use crate::summary::{owned_summary, reader_content, summary_filename, summary_id
 use crate::vault::open_selected_root;
 use crate::vault::stash_search::{Inspection, Occupant, same_occupant};
 
+mod capture;
 mod editor;
 mod provider;
 mod shortlist;
@@ -99,37 +100,32 @@ impl Workspace {
             self.clear_preview_proofs();
             return unavailable(id);
         }
-        let summaries_only = request.summaries_only.unwrap_or(false);
-        // Legacy version-8 readers reject unknown reply fields. An explicit
-        // browse flag opts in to checked document keys, including for phrases.
-        let include_document_keys = request.browse.is_some();
-        // An active or unreadable API setting leaves the summary source independent.
-        let local_knowledge_revision = if include_document_keys && !summaries_only {
-            Settings::local_revision(config)
-        } else {
-            None
-        };
-        if include_document_keys && !browse && !summaries_only && local_knowledge_revision.is_none()
-        {
+        let include_captures = request.include_captures == Some(true);
+        // Legacy version-8 readers reject unknown reply fields.
+        let include_document_keys = request.browse.is_some() || include_captures;
+        let Some(knowledge) = KnowledgeScan::for_request(
+            config,
+            browse,
+            include_captures,
+            include_document_keys,
+            request.summaries_only == Some(true),
+        ) else {
             self.clear_preview_proofs();
             return stale(id);
-        }
-        let summaries_only = summaries_only || (browse && local_knowledge_revision.is_none());
-        let roots = Roots::open(config, summaries_only);
+        };
+        let roots = Roots::open(config, &knowledge, include_captures);
         if let Some(cursor) = request.scan_id {
             let Some(scan) = self.scan.as_ref().filter(|scan| scan.id == cursor) else {
                 return stale(id);
             };
             if !scan.resumable
                 || scan.query != query
-                || scan.summaries_only != summaries_only
+                || scan.include_captures != include_captures
                 || scan.include_document_keys != include_document_keys
             {
                 return stale(id);
             }
-            if scan.local_knowledge_revision != local_knowledge_revision
-                || !scan.current(config, &roots)
-            {
+            if scan.knowledge != knowledge || !scan.current(config, &roots) {
                 self.clear_preview_proofs();
                 return stale(id);
             }
@@ -139,9 +135,9 @@ impl Workspace {
                 config,
                 &roots,
                 query,
-                summaries_only,
+                knowledge,
                 include_document_keys,
-                local_knowledge_revision,
+                include_captures,
             ));
         }
         let Some(scan) = &mut self.scan else {
@@ -153,14 +149,11 @@ impl Workspace {
         let accepted = scan.locations.len();
         let batch = scan.page(id, &roots);
         if !refresh_config(config)
-            || !scan.current(config, &Roots::open(config, summaries_only))
-            || !scan.disclosure_current(
+            || !scan.current(
                 config,
-                roots.root(Kind::Knowledge),
-                roots.root(Kind::Summary),
-                true,
-                before_disclosure_lock,
+                &Roots::open(config, &scan.knowledge, include_captures),
             )
+            || !scan.disclosure_current(config, roots.opened(), true, before_disclosure_lock)
         {
             scan.locations.truncate(accepted);
             scan.resumable = false;
@@ -219,13 +212,11 @@ impl Workspace {
             return unavailable(id);
         }
         if config.revision() != scan.revision
-            || scan.local_revision(found.kind).is_some_and(|expected| {
-                Settings::local_revision(config).as_deref() != Some(expected)
-            })
+            || (found.kind == Kind::Knowledge && !scan.knowledge.permits_read(config))
         {
             return stale(id);
         }
-        let Some((root, root_id)) = Roots::open_source(config, found.kind) else {
+        let Some((root, root_id)) = Roots::open_source(config, found.kind, &scan.knowledge) else {
             return stale(id);
         };
         if scan.source_identity(found.kind) != Some(&root_id) {
@@ -242,10 +233,12 @@ impl Workspace {
         {
             return stale(id);
         }
-        let Some(document) = document(found.kind, &found.path, &read.bytes) else {
+        let Some(document) = scan.document(found.kind, &found.path, &read.bytes) else {
             return stale(id);
         };
+        let can_reference = scan.can_reference(found.kind);
         let proof = profile
+            .filter(|_| can_reference)
             .and_then(|profile| shortlist::Proof::for_preview(config, profile, found, &read));
         let pin_proof = proof
             .as_ref()
@@ -253,8 +246,7 @@ impl Workspace {
             .and_then(|(proof, view_id)| proof.for_view(config, view_id));
         // Collect editor eligibility before the final fence. Legacy v8 clients
         // reject unfamiliar fields, so they still use the ordinary reader.
-        let editable = scan
-            .include_document_keys
+        let editable = (scan.include_document_keys && can_reference)
             .then(|| {
                 self.edit
                     .preview(config, scan, request.id, &root, found, &read)
@@ -262,12 +254,11 @@ impl Workspace {
             .flatten();
         if !refresh_config(config)
             || config.revision() != scan.revision
-            || !Roots::open_source(config, found.kind)
+            || !Roots::open_source(config, found.kind, &scan.knowledge)
                 .is_some_and(|(_, identity)| identity == root_id)
             || !scan.disclosure_current(
                 config,
-                (found.kind == Kind::Knowledge).then_some(&root),
-                (found.kind == Kind::Summary).then_some(&root),
+                [(found.kind, &root)],
                 found.kind == Kind::Knowledge,
                 before_disclosure_lock,
             )
@@ -352,33 +343,97 @@ fn preview_body(body: &str) -> (&str, bool) {
     )
 }
 
+#[derive(PartialEq, Eq)]
+enum KnowledgeScan {
+    Local(Option<String>),
+    SiteSummaries(String),
+    Disabled,
+}
+
+impl KnowledgeScan {
+    fn for_request(
+        config: &ConfigStore,
+        browse: bool,
+        include_captures: bool,
+        checked: bool,
+        summaries_only: bool,
+    ) -> Option<Self> {
+        if summaries_only {
+            return Some(Self::Disabled);
+        }
+        if !checked {
+            return Some(Self::Local(None));
+        }
+        match Settings::load(config) {
+            Ok(settings) if settings.url().is_none() => {
+                Some(Self::Local(Some(settings.revision())))
+            }
+            Ok(settings)
+                if browse
+                    && include_captures
+                    && config
+                        .snapshot()
+                        .storage
+                        .as_ref()
+                        .is_some_and(|storage| storage.knowledge_base_dir.is_some()) =>
+            {
+                Some(Self::SiteSummaries(settings.revision()))
+            }
+            _ if browse => Some(Self::Disabled),
+            _ => None,
+        }
+    }
+
+    fn permits_read(&self, config: &ConfigStore) -> bool {
+        match self {
+            Self::Local(None) => true,
+            Self::Local(Some(expected)) => {
+                Settings::local_revision(config).as_ref() == Some(expected)
+            }
+            Self::SiteSummaries(expected) => Settings::load(config)
+                .is_ok_and(|settings| settings.url().is_some() && settings.revision() == *expected),
+            Self::Disabled => false,
+        }
+    }
+}
+
+const SOURCES: [Kind; 3] = [Kind::Knowledge, Kind::Summary, Kind::Capture];
+
+fn source_index(kind: Kind) -> usize {
+    match kind {
+        Kind::Knowledge => 0,
+        Kind::Summary => 1,
+        Kind::Capture => 2,
+    }
+}
+
+type OpenRoot = (Dir, String);
+type RootState = anyhow::Result<Option<OpenRoot>>;
+
 struct Roots {
-    knowledge: Option<(Dir, String)>,
-    summaries: Option<(Dir, String)>,
-    summaries_unavailable: bool,
+    sources: [RootState; SOURCES.len()],
     excluded: Vec<PathBuf>,
     knowledge_is_managed: bool,
 }
 
 impl Roots {
-    fn open(config: &ConfigStore, summaries_only: bool) -> Self {
-        let knowledge = if summaries_only {
-            None
-        } else {
-            Self::open_knowledge(config)
-        };
-        let summaries = Self::open_summaries(config);
-        let summaries_unavailable = summaries.is_err();
-        let (knowledge_is_managed, excluded) = if summaries_only {
+    fn open(config: &ConfigStore, knowledge: &KnowledgeScan, include_captures: bool) -> Self {
+        let (knowledge_is_managed, excluded) = if *knowledge == KnowledgeScan::Disabled {
             (false, Vec::new())
         } else {
             knowledge_exclusions(config)
         };
-
+        let sources = [
+            Self::open_knowledge_scope(config, knowledge, knowledge_is_managed, &excluded),
+            Self::open_managed(config, Kind::Summary),
+            if include_captures {
+                Self::open_managed(config, Kind::Capture)
+            } else {
+                Ok(None)
+            },
+        ];
         Self {
-            knowledge,
-            summaries: summaries.ok().flatten(),
-            summaries_unavailable,
+            sources,
             excluded,
             knowledge_is_managed,
         }
@@ -388,29 +443,42 @@ impl Roots {
         Some(Path::new(&config.snapshot().storage.as_ref()?.root))
     }
 
-    fn open_knowledge(config: &ConfigStore) -> Option<(Dir, String)> {
-        open_selected_root(
-            &config.knowledge_base_dir()?,
-            Some(config.knowledge_base_identity()?),
-        )
-        .ok()
+    fn selected_knowledge(config: &ConfigStore) -> anyhow::Result<OpenRoot> {
+        let path = config
+            .knowledge_base_dir()
+            .ok_or_else(|| anyhow::anyhow!("knowledge base is unavailable"))?;
+        let identity = config
+            .knowledge_base_identity()
+            .ok_or_else(|| anyhow::anyhow!("knowledge base has not been verified"))?;
+        open_selected_root(&path, Some(identity))
     }
 
-    fn open_summaries(config: &ConfigStore) -> anyhow::Result<Option<(Dir, String)>> {
-        if let Some(storage) = &config.snapshot().storage {
-            match storage.summaries_dir.as_deref() {
-                None => return Ok(None),
-                Some(SUMMARIES_DIR) => (),
-                Some(_) => anyhow::bail!("summary layout needs migration"),
+    fn open_knowledge(config: &ConfigStore) -> Option<OpenRoot> {
+        Self::selected_knowledge(config).ok()
+    }
+
+    fn open_knowledge_scope(
+        config: &ConfigStore,
+        knowledge: &KnowledgeScan,
+        knowledge_is_managed: bool,
+        excluded: &[PathBuf],
+    ) -> RootState {
+        match knowledge {
+            KnowledgeScan::Disabled => Ok(None),
+            KnowledgeScan::Local(_) => Self::selected_knowledge(config).map(Some),
+            KnowledgeScan::SiteSummaries(_) => {
+                let (root, _) = Self::selected_knowledge(config)?;
+                let relative = Path::new(SUMMARIES_DIR);
+                if knowledge_is_managed || knowledge_path_excluded(&root, relative, excluded) {
+                    return Ok(None);
+                }
+                Self::open_child_root(&root, relative)
             }
         }
-        let path = Self::configured_home(config)
-            .ok_or_else(|| anyhow::anyhow!("Brauser home is unavailable"))?;
-        let identity = config
-            .root_identity()
-            .ok_or_else(|| anyhow::anyhow!("Brauser home has not been verified"))?;
-        let (home, _) = open_selected_root(path, Some(identity))?;
-        match open_child(&home, SUMMARIES_DIR) {
+    }
+
+    fn open_child_root(parent: &Dir, relative: &Path) -> RootState {
+        match relative_dir(parent, relative) {
             Ok(dir) => {
                 let identity = crate::folder_identity::directory_identity(&dir, None)?;
                 Ok(Some((dir, identity)))
@@ -420,31 +488,84 @@ impl Roots {
         }
     }
 
-    fn open_source(config: &ConfigStore, kind: Kind) -> Option<(Dir, String)> {
+    fn managed_path(config: &ConfigStore, kind: Kind) -> anyhow::Result<Option<PathBuf>> {
+        let storage = config
+            .snapshot()
+            .storage
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Brauser home is unavailable"))?;
         match kind {
-            Kind::Knowledge => Self::open_knowledge(config),
-            Kind::Summary => Self::open_summaries(config).ok().flatten(),
+            Kind::Summary => match storage.summaries_dir.as_deref() {
+                None => Ok(None),
+                Some(SUMMARIES_DIR) => Ok(Some(PathBuf::from(SUMMARIES_DIR))),
+                Some(_) => anyhow::bail!("summary layout needs migration"),
+            },
+            Kind::Capture => crate::vault::checked_relative_dir(&storage.artifacts_dir).map(Some),
+            Kind::Knowledge => unreachable!("knowledge is a separately selected root"),
+        }
+    }
+
+    fn open_managed(config: &ConfigStore, kind: Kind) -> RootState {
+        let path = Self::configured_home(config)
+            .ok_or_else(|| anyhow::anyhow!("Brauser home is unavailable"))?;
+        let Some(child) = Self::managed_path(config, kind)? else {
+            return Ok(None);
+        };
+        let identity = config
+            .root_identity()
+            .ok_or_else(|| anyhow::anyhow!("Brauser home has not been verified"))?;
+        let (home, _) = open_selected_root(path, Some(identity))?;
+        Self::open_child_root(&home, &child)
+    }
+
+    fn open_source(
+        config: &ConfigStore,
+        kind: Kind,
+        knowledge: &KnowledgeScan,
+    ) -> Option<OpenRoot> {
+        match kind {
+            Kind::Knowledge if matches!(knowledge, KnowledgeScan::SiteSummaries(_)) => {
+                let (managed, excluded) = knowledge_exclusions(config);
+                Self::open_knowledge_scope(config, knowledge, managed, &excluded)
+                    .ok()
+                    .flatten()
+            }
+            Kind::Knowledge if *knowledge != KnowledgeScan::Disabled => {
+                Self::open_knowledge(config)
+            }
+            Kind::Knowledge => None,
+            Kind::Summary | Kind::Capture => Self::open_managed(config, kind).ok().flatten(),
         }
     }
 
     fn root(&self, kind: Kind) -> Option<&Dir> {
-        match kind {
-            Kind::Knowledge => self.knowledge.as_ref(),
-            Kind::Summary => self.summaries.as_ref(),
-        }
-        .map(|(dir, _)| dir)
+        self.sources[source_index(kind)]
+            .as_ref()
+            .ok()?
+            .as_ref()
+            .map(|(dir, _)| dir)
     }
 
-    fn identity(&self) -> (Option<String>, Option<String>, bool) {
-        (
-            self.knowledge
-                .as_ref()
-                .map(|(_, identity)| identity.clone()),
-            self.summaries
-                .as_ref()
-                .map(|(_, identity)| identity.clone()),
-            self.summaries_unavailable,
-        )
+    fn unavailable(&self, kind: Kind) -> bool {
+        self.sources[source_index(kind)].is_err()
+    }
+
+    fn opened(&self) -> impl Iterator<Item = (Kind, &Dir)> + Clone {
+        SOURCES
+            .into_iter()
+            .filter_map(|kind| self.root(kind).map(|dir| (kind, dir)))
+    }
+
+    fn identity(&self) -> [(Option<String>, bool); SOURCES.len()] {
+        self.sources.each_ref().map(|state| {
+            (
+                state
+                    .as_ref()
+                    .ok()
+                    .and_then(|root| root.as_ref().map(|(_, identity)| identity.clone())),
+                state.is_err(),
+            )
+        })
     }
 }
 
@@ -555,12 +676,12 @@ fn same_directory(left: &Dir, right: &Dir) -> io::Result<bool> {
 struct Scan {
     id: String,
     revision: String,
-    identity: (Option<String>, Option<String>, bool),
+    identity: [(Option<String>, bool); SOURCES.len()],
     query: Option<String>,
-    summaries_only: bool,
+    knowledge: KnowledgeScan,
     include_document_keys: bool,
-    local_knowledge_revision: Option<String>,
-    walks: [Walk; 2],
+    include_captures: bool,
+    walks: [Walk; SOURCES.len()],
     next_walk: usize,
     locations: Vec<Location>,
     checked: u32,
@@ -592,27 +713,31 @@ impl Scan {
         config: &ConfigStore,
         roots: &Roots,
         query: Option<String>,
-        summaries_only: bool,
+        knowledge: KnowledgeScan,
         include_document_keys: bool,
-        local_knowledge_revision: Option<String>,
+        include_captures: bool,
     ) -> Self {
         let mut skipped = 0;
-        let walks = [Kind::Knowledge, Kind::Summary].map(|kind| {
+        let walks = SOURCES.map(|kind| {
+            let site_summaries =
+                kind == Kind::Knowledge && matches!(knowledge, KnowledgeScan::SiteSummaries(_));
             let mut walk = Walk {
                 kind,
+                site_summaries,
                 dirs: Vec::new(),
+            };
+            let Some(root) = roots.root(kind) else {
+                return walk;
             };
             if kind == Kind::Knowledge && roots.knowledge_is_managed {
                 return walk;
             }
-            if let Some(dir) = roots.root(kind) {
-                match dir.entries() {
-                    Ok(entries) => walk.dirs.push(Folder {
-                        path: PathBuf::new(),
-                        entries,
-                    }),
-                    Err(_) => skipped += 1,
-                }
+            match root.entries() {
+                Ok(entries) => walk.dirs.push(Folder {
+                    path: PathBuf::new(),
+                    entries,
+                }),
+                Err(_) => skipped += 1,
             }
             walk
         });
@@ -621,9 +746,9 @@ impl Scan {
             revision: config.revision().into(),
             identity: roots.identity(),
             query,
-            summaries_only,
+            knowledge,
             include_document_keys,
-            local_knowledge_revision,
+            include_captures,
             walks,
             next_walk: 0,
             locations: Vec::new(),
@@ -638,32 +763,59 @@ impl Scan {
         self.revision == config.revision() && self.identity == roots.identity()
     }
 
-    fn local_revision(&self, kind: Kind) -> Option<&str> {
+    fn can_reference(&self, kind: Kind) -> bool {
         match kind {
-            Kind::Summary => None,
-            Kind::Knowledge => self.local_knowledge_revision.as_deref(),
+            Kind::Knowledge => matches!(self.knowledge, KnowledgeScan::Local(_)),
+            Kind::Summary => true,
+            Kind::Capture => false,
         }
     }
 
-    fn disclosure_current(
+    fn document<'a>(&self, kind: Kind, path: &Path, bytes: &'a [u8]) -> Option<Document<'a>> {
+        let kind = if kind == Kind::Knowledge
+            && matches!(self.knowledge, KnowledgeScan::SiteSummaries(_))
+        {
+            Kind::Summary
+        } else {
+            kind
+        };
+        document(kind, path, bytes)
+    }
+
+    fn disclosure_current<'a>(
         &self,
         config: &ConfigStore,
-        knowledge: Option<&Dir>,
-        summaries: Option<&Dir>,
+        opened: impl IntoIterator<Item = (Kind, &'a Dir)> + Clone,
         check_local_mode: bool,
         before_lock: impl FnOnce(),
     ) -> bool {
         if !self.include_document_keys {
             return revision_matches(config, &self.revision);
         }
-        // Only bounded handle checks belong under the lock. Resolve the home
-        // grant before waiting and then check both it and the summary child.
-        let summary_home = summaries.and_then(|_| Roots::configured_home(config));
-        let checked_home = summary_home.and_then(|path| {
-            open_selected_root(path, Some(config.root_identity()?))
-                .ok()
-                .map(|(dir, _)| dir)
-        });
+        let home = Roots::configured_home(config);
+        // Resolve the picker grant before taking the lock. Only bounded handle
+        // and configuration checks belong inside that lock.
+        let checked_home = opened
+            .clone()
+            .into_iter()
+            .any(|(kind, _)| kind != Kind::Knowledge)
+            .then(|| {
+                open_selected_root(home?, Some(config.root_identity()?))
+                    .ok()
+                    .map(|(dir, _)| dir)
+            })
+            .flatten();
+        let site_summaries = matches!(self.knowledge, KnowledgeScan::SiteSummaries(_));
+        let checked_kb = if site_summaries
+            && opened
+                .clone()
+                .into_iter()
+                .any(|(kind, _)| kind == Kind::Knowledge)
+        {
+            Roots::selected_knowledge(config).ok().map(|(dir, _)| dir)
+        } else {
+            None
+        };
         before_lock();
         let Ok(lock) = config.lock_for_read() else {
             return false;
@@ -676,59 +828,73 @@ impl Scan {
             return false;
         }
         if check_local_mode
-            && self
-                .local_revision(Kind::Knowledge)
-                .is_some_and(|expected| {
-                    Settings::local_revision(config).as_deref() != Some(expected)
-                })
+            && self.knowledge != KnowledgeScan::Disabled
+            && !self.knowledge.permits_read(config)
         {
             return false;
         }
         let same =
             |expected: &Dir, current: &Dir| same_directory(expected, current).unwrap_or(false);
-        if let Some(expected) = knowledge
-            && !config
-                .knowledge_base_dir()
-                .and_then(|path| Dir::open_ambient_dir(path, ambient_authority()).ok())
-                .is_some_and(|dir| same(expected, &dir))
-        {
-            return false;
-        }
-        let Some(expected) = summaries else {
-            return true;
-        };
-        summary_home
-            .zip(checked_home)
-            .and_then(|(path, home)| {
-                let named = Dir::open_ambient_dir(path, ambient_authority()).ok()?;
-                same(&home, &named).then_some(named)
-            })
-            .and_then(|home| open_child(&home, SUMMARIES_DIR).ok())
-            .is_some_and(|dir| same(expected, &dir))
+        opened.into_iter().all(|(kind, expected)| {
+            let current = if kind == Kind::Knowledge {
+                config.knowledge_base_dir().and_then(|path| {
+                    let named = Dir::open_ambient_dir(path, ambient_authority()).ok()?;
+                    if site_summaries {
+                        let checked = checked_kb.as_ref()?;
+                        same(checked, &named)
+                            .then(|| open_child(&named, SUMMARIES_DIR).ok())
+                            .flatten()
+                    } else {
+                        Some(named)
+                    }
+                })
+            } else {
+                home.zip(checked_home.as_ref()).and_then(|(path, checked)| {
+                    let named = Dir::open_ambient_dir(path, ambient_authority()).ok()?;
+                    if !same(checked, &named) {
+                        return None;
+                    }
+                    let relative = Roots::managed_path(config, kind).ok()??;
+                    relative_dir(&named, &relative).ok()
+                })
+            };
+            current.is_some_and(|dir| same(expected, &dir))
+        })
     }
 
     fn source_identity(&self, kind: Kind) -> Option<&String> {
-        match kind {
-            Kind::Knowledge => self.identity.0.as_ref(),
-            Kind::Summary => self.identity.1.as_ref(),
-        }
+        self.identity[source_index(kind)].0.as_ref()
     }
 
     fn page(&mut self, id: &str, roots: &Roots) -> DocumentWorkspaceBatch {
         let started = Instant::now();
+        self.page_until(id, roots, || started.elapsed() >= BATCH_TIME)
+    }
+
+    fn page_until(
+        &mut self,
+        id: &str,
+        roots: &Roots,
+        deadline_reached: impl Fn() -> bool,
+    ) -> DocumentWorkspaceBatch {
         let mut bytes = 0;
         let mut items = Vec::new();
         for _ in 0..BATCH_STEPS {
             if self.limited
-                || self.walks.iter().all(|walk| walk.dirs.is_empty())
                 || items.len() == BATCH_RESULTS
                 || bytes + FILE_BYTES > BATCH_BYTES
-                || started.elapsed() >= BATCH_TIME
+                || deadline_reached()
             {
                 break;
             }
-            let walk = &mut self.walks[self.next_walk];
-            self.next_walk = 1 - self.next_walk;
+            let Some(index) = (0..SOURCES.len())
+                .map(|offset| (self.next_walk + offset) % SOURCES.len())
+                .find(|&index| !self.walks[index].dirs.is_empty())
+            else {
+                break;
+            };
+            self.next_walk = (index + 1) % SOURCES.len();
+            let walk = &mut self.walks[index];
             let kind = walk.kind;
             let Some(root) = roots.root(kind) else {
                 continue;
@@ -747,7 +913,7 @@ impl Scan {
                 continue;
             };
             bytes += read.reserved;
-            let Some(doc) = document(kind, &path, &read.bytes) else {
+            let Some(doc) = self.document(kind, &path, &read.bytes) else {
                 self.skipped = self.skipped.saturating_add(1);
                 continue;
             };
@@ -760,6 +926,13 @@ impl Scan {
                 }
                 None => String::new(),
             };
+            let display_path = if kind == Kind::Knowledge
+                && matches!(self.knowledge, KnowledgeScan::SiteSummaries(_))
+            {
+                Path::new(SUMMARIES_DIR).join(&path)
+            } else {
+                path.clone()
+            };
             let location = Location {
                 kind,
                 path,
@@ -769,7 +942,7 @@ impl Scan {
             items.push(DocumentWorkspaceHit {
                 id: self.locations.len() as u32,
                 kind,
-                path: plain_line(&location.path.to_string_lossy(), 1024),
+                path: plain_line(&display_path.to_string_lossy(), 1024),
                 title: doc.title,
                 snippet,
                 document_key: self
@@ -794,8 +967,11 @@ impl Scan {
             skipped: self.skipped,
             complete: self.walks.iter().all(|walk| walk.dirs.is_empty()),
             limited: self.limited,
-            knowledge_unavailable: !self.summaries_only && roots.knowledge.is_none(),
-            summaries_unavailable: roots.summaries_unavailable,
+            knowledge_unavailable: roots.unavailable(Kind::Knowledge),
+            summaries_unavailable: roots.unavailable(Kind::Summary),
+            captures_unavailable: self
+                .include_captures
+                .then(|| roots.unavailable(Kind::Capture)),
         }
     }
 }
@@ -807,6 +983,7 @@ struct Folder {
 
 struct Walk {
     kind: Kind,
+    site_summaries: bool,
     dirs: Vec<Folder>,
 }
 
@@ -830,20 +1007,31 @@ impl Walk {
         }
         let path = folder.path.join(name);
         let kind = entry.file_type()?;
-        if kind.is_dir() && self.kind == Kind::Knowledge {
-            if name == "node_modules" || knowledge_path_excluded(root, &path, excluded) {
-                return Ok(None);
-            }
-            if self.dirs.len() >= MAX_DEPTH {
-                return Err(io::Error::other("document directory nesting limit"));
+        let depth = self.dirs.len();
+        if kind.is_dir() {
+            match self.kind {
+                Kind::Knowledge
+                    if !self.site_summaries
+                        && name != "node_modules"
+                        && !knowledge_path_excluded(root, &path, excluded) =>
+                {
+                    if depth >= MAX_DEPTH {
+                        return Err(io::Error::other("document directory nesting limit"));
+                    }
+                }
+                Kind::Capture if depth < 3 => (),
+                _ => return Ok(None),
             }
             let entries = relative_dir(root, &path)?.entries()?;
             self.dirs.push(Folder { path, entries });
         } else if kind.is_file() {
-            let summary = name.ends_with(".summary.md");
-            if (self.kind == Kind::Summary && summary)
-                || (self.kind == Kind::Knowledge && is_markdown(&path))
-            {
+            let accepted = match self.kind {
+                Kind::Summary => name.ends_with(".summary.md"),
+                Kind::Knowledge if self.site_summaries => name.ends_with(".summary.md"),
+                Kind::Knowledge => is_markdown(&path),
+                Kind::Capture => depth == 3 && name.ends_with(".md"),
+            };
+            if accepted {
                 return Ok(Some(path));
             }
         }
@@ -998,6 +1186,9 @@ fn document<'a>(kind: Kind, path: &Path, bytes: &'a [u8]) -> Option<Document<'a>
         }
         let (source, title, body) = reader_content(bytes)?;
         (plain_line(&title, TITLE_LIMIT), body, Some(source))
+    } else if kind == Kind::Capture {
+        let (source, title) = capture::read_metadata(path, metadata, contents, bytes)?;
+        (plain_line(&title, TITLE_LIMIT), contents, Some(source))
     } else {
         let body = contents;
         let title = metadata

@@ -56,6 +56,7 @@ const reader = element("workspace-reader");
 const readerScroll = reader.querySelector<HTMLElement>(".reader-scroll")!;
 const matchGroups = {
   knowledge: { region: element("knowledge-results"), list: element("knowledge-list") },
+  capture: { region: element("capture-results"), list: element("capture-list") },
   summary: { region: element("summary-results"), list: element("summary-list") },
 };
 const heading = element("preview-heading");
@@ -323,6 +324,7 @@ function displayContext(title: string, location: string): void {
 }
 
 function sourceName(kind?: DocumentWorkspaceKind): string {
+  if (kind === "capture") return "Captured page";
   return kind === "knowledge" ? "Knowledge base" : "Saved summary";
 }
 
@@ -387,7 +389,7 @@ async function preview(row: MatchRow, focus: boolean): Promise<boolean> {
 
   try {
     // A storage problem leaves the ordinary reader usable.
-    const profileKey = oldPreviewHost ? undefined : await readProfileKey().catch(() => undefined);
+    const profileKey = oldPreviewHost || hit.kind === "capture" ? undefined : await readProfileKey().catch(() => undefined);
     if (!viewReaderCurrent(generation)) return false;
     const host = viewClient();
     const read = (key?: string, scope?: string) => host.call({
@@ -1042,7 +1044,7 @@ function renderResults(): void {
   const term = library?.filter.trim().toLowerCase() ?? "";
   const sort = library?.sort ?? "source";
   const focused = loaded.find((row) => row.button === document.activeElement);
-  const visible = { knowledge: [] as MatchRow[], summary: [] as MatchRow[] };
+  const visible: Record<DocumentWorkspaceKind, MatchRow[]> = { knowledge: [], capture: [], summary: [] };
   let merged = 0;
   for (const row of loaded) {
     const key = matchKey(row);
@@ -1052,7 +1054,7 @@ function renderResults(): void {
       visible[row.kind].push(row);
     }
   }
-  for (const kind of ["knowledge", "summary"] as const) {
+  for (const kind of ["knowledge", "capture", "summary"] as const) {
     const group = matchGroups[kind];
     const ordered = visible[kind];
     if (sort !== "source") {
@@ -1071,7 +1073,7 @@ function renderResults(): void {
     group.region.hidden = !ordered.length;
   }
   syncResultCurrent();
-  const shown = visible.knowledge.length + visible.summary.length;
+  const shown = visible.knowledge.length + visible.capture.length + visible.summary.length;
   resultCount.textContent = `Showing ${shown} of ${loaded.length} loaded ${loaded.length === 1 ? "result" : "results"}.` +
     (merged ? ` ${merged} shown in Pinned documents.` : "");
   if (focused && document.activeElement !== focused.button) {
@@ -1260,8 +1262,12 @@ function reportProgress(batch: DocumentWorkspaceBatch, browsing: boolean): void 
   const messages = [batch.complete ? count : `${browsing ? "Browsing" : "Searching"}… ${count}`];
   if (batch.limited) messages.push("The local scan reached its 1,000-result limit." + (browsing ? "" : " Use a narrower search to see more specific results."));
   if (batch.knowledge_unavailable) messages.push("Choose or reconnect a knowledge base folder to see its documents.");
-  if (batch.summaries_unavailable) messages.push("Choose or reconnect the Brauser home folder to see saved summaries.");
-  if (batch.knowledge_unavailable || batch.summaries_unavailable) {
+  if (batch.captures_unavailable || batch.summaries_unavailable) {
+    const missing = batch.captures_unavailable && batch.summaries_unavailable ? "captured pages and saved summaries"
+      : batch.captures_unavailable ? "captured pages" : "saved summaries";
+    messages.push(`Choose or reconnect the Brauser home folder to see ${missing}.`);
+  }
+  if (batch.knowledge_unavailable || batch.summaries_unavailable || batch.captures_unavailable) {
     folderSettings.hidden = false;
     sourceUnavailable = true;
   }
@@ -1339,15 +1345,22 @@ async function search(query: string, memory: LibraryMemory | null = null, reader
   }
   let scanId: string | null = null;
   let includeBrowse = true;
+  let includeCaptures = true;
   try {
     while (searchCurrent(generation)) {
       const requestBatch = (): Promise<DocumentWorkspaceBatch> => viewClient().call({
         type: "search_document_workspace", protocol_version: PROTOCOL_VERSION, request_id: newRequestId(),
         query, scan_id: scanId, ...(includeBrowse ? { browse: browsing } : {}), ...(summariesOnly ? { summaries_only: true } : {}),
+        ...(includeCaptures ? { include_captures: true } : {}),
       }, "document_workspace_batch");
+      const retryable = (error: unknown) => scanId === null && unsupported(error) && searchCurrent(generation);
       const batch = await requestBatch().catch((error: unknown) => {
-        if (browsing || scanId !== null || !includeBrowse || !unsupported(error) || !searchCurrent(generation)) throw error;
-        // Request checked keys from the newer v8 host and keep each fallback scan on the legacy shape.
+        if (!includeCaptures || !retryable(error)) throw error;
+        // Keep Browse usable with hosts that predate captured Workspace results.
+        includeCaptures = false;
+        return requestBatch();
+      }).catch((error: unknown) => {
+        if (browsing || !includeBrowse || !retryable(error)) throw error;
         includeBrowse = false;
         return requestBatch();
       });
@@ -1358,10 +1371,13 @@ async function search(query: string, memory: LibraryMemory | null = null, reader
         clearPreview("The knowledge base is unavailable.");
       } else if (batch.summaries_unavailable && retainedReader?.kind === "summary") {
         clearPreview("Saved summaries are unavailable.");
+      } else if (batch.captures_unavailable && retainedReader?.kind === "capture") {
+        clearPreview("Captured pages are unavailable.");
       }
       appendMatches(batch);
       localPending = !batch.complete;
       reportProgress(batch, browsing);
+      if (!includeCaptures) status.textContent += " Update the native host to see captured pages here.";
       renderResults();
       restoreLibraryMemory();
       if (batch.complete) return;

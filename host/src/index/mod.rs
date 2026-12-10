@@ -64,6 +64,7 @@ mod rebuild;
 mod recent_page;
 mod regen;
 mod render;
+pub(crate) use render::artifact_file;
 mod scan;
 pub(crate) use scan::source_capture;
 mod store;

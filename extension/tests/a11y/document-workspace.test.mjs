@@ -535,6 +535,59 @@ test("Settings connects a URL and Workspace uses it independently of saved summa
   assert.equal(await settings.evaluate(() => fixture.knowledgeSearch.url), null);
 });
 
+test("Workspace shows captured pages and KB site summaries together in Browse and search", async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const captured = { ...hit(0, "capture", "Relay gate captured page"), path: "fixture.page/records/relay.md" };
+  const kb = { ...hit(1, "knowledge", "Relay gate KB site summary"), path: "summaries/relay.summary.md" };
+  const sourceUrl = "https://records.example.test/relay";
+  const host = shortlistHost({
+    provider: true,
+    intercept(request) {
+      if (request.type === "search_document_workspace") {
+        assert.equal(request.include_captures, true);
+        assert.equal(request.summaries_only, request.browse ? undefined : true);
+        return { ...viewBatch(request.query, request.browse ? [captured, kb] : [captured]), captures_unavailable: false };
+      }
+      if (request.type === "read_workspace_document") {
+        if (request.id === captured.id) assert.equal(request.shortlist_profile_key, undefined);
+        return { type: "workspace_document", body: request.id === captured.id ? "# Captured timeline" : "# KB summary text",
+          source_url: sourceUrl, truncated: false };
+      }
+      if (request.type === "search_knowledge_base") {
+        assert.equal(request.query, GATE_VIEW);
+        return { type: "knowledge_search_results", limited: false,
+          items: [{ title: kb.title, url: sourceUrl, snippet: "KB search excerpt" }] };
+      }
+    },
+  });
+  const { page, calls } = await shortlistPage(t, context, host, "", { seed: true });
+  const captureRow = page.getByRole("region", { name: "Captured pages" }).getByRole("button", { name: /Relay gate captured page/ });
+  const kbRow = page.getByRole("region", { name: "Knowledge base" }).getByRole("button", { name: /Relay gate KB site summary/ });
+  await captureRow.waitFor();
+  await kbRow.waitFor();
+  assert.deepEqual(viewRequestTypes(calls), ["search_document_workspace"]);
+  await activate(page, captureRow, "Space");
+  await page.locator("#preview-document").getByText("Captured timeline").waitFor();
+  assert.equal(await page.getByRole("link", { name: "Open source" }).getAttribute("href"), sourceUrl);
+  assert.equal(await page.getByRole("button", { name: "Keep", exact: true }).isVisible(), false);
+  assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).isVisible(), false);
+  await kbRow.click();
+  await page.locator("#preview-document").getByText("KB summary text").waitFor();
+  const filter = page.getByRole("searchbox", { name: "Filter loaded results" });
+  await filter.fill("captured page");
+  await kbRow.waitFor({ state: "hidden" });
+  assert.equal(await captureRow.isVisible(), true);
+  await page.getByLabel("Saved View").selectOption(FIRST);
+  await captureRow.waitFor();
+  await kbRow.click();
+  await page.locator("#preview-document").getByText("KB search excerpt").waitFor();
+  assert.equal(calls.filter(({ request }) => request.type === "search_knowledge_base").length, 1);
+  await audit(t, page, "document-workspace/capture-and-kb");
+});
+
 test("Workspace opens the selected API document on its search connection", async (t) => {
   const browser = await a11yBrowser(t);
   if (!browser) return;
@@ -1699,13 +1752,16 @@ test("Workspace keeps the reader and View when an old host refuses Browse, Edit 
   };
   const { page, calls } = await shortlistPage(t, context, host, "", { seed: true });
   await page.getByText(/Browse needs a newer Brauser native host/).waitFor();
-  assert.deepEqual(viewRequestTypes(calls), ["search_document_workspace"]);
+  assert.deepEqual(viewRequestTypes(calls), ["search_document_workspace", "search_document_workspace"]);
   await page.getByLabel("Saved View").selectOption(FIRST);
   await page.getByText(/Update the Brauser native host to use View pins/).waitFor();
   await viewRow(page, NOTE).click();
   await readFact(page, NOTE);
   assert.deepEqual(calls.filter(({ request }) => request.type === "search_document_workspace")
-    .map(({ request }) => [request.query, request.browse]), [["", true], [GATE_VIEW, false], [GATE_VIEW, undefined]]);
+    .map(({ request }) => [request.query, request.browse, request.include_captures]), [
+    ["", true, true], ["", true, undefined], [GATE_VIEW, false, true], [GATE_VIEW, false, undefined],
+    [GATE_VIEW, undefined, undefined],
+  ]);
   await editButton(page).click();
   await page.getByText(/Update the Brauser native host to edit Markdown/).waitFor();
   assert.equal(await markdownSource(page).isVisible(), false);

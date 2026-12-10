@@ -58,6 +58,10 @@ test("loaded Workspace rows carry optional checked keys and View pin clearing na
   assert.equal(isResponseShape({ ...batch, items: [hit] }), true);
   assert.equal(isResponseShape({ ...batch, items: [{ ...hit, document_key: documentKey }] }), true);
   assert.equal(isResponseShape({ ...batch, items: [{ ...hit, document_key: "fixture.md" }] }), false);
+  const capture = { ...hit, kind: "capture" };
+  assert.equal(isResponseShape({ ...batch, captures_unavailable: false, items: [capture] }), true);
+  assert.equal(isResponseShape({ ...batch, captures_unavailable: "false", items: [] }), false);
+  assert.equal(isResponseShape({ ...envelope, type: "workspace_shortlist", items: [{ ...ready, kind: "capture" }] }), false);
   const cleared = { ...envelope, type: "workspace_view_pins_cleared", view_id: id };
   assert.equal(isResponseShape(cleared), true);
   assert.equal(isResponseShape({ ...cleared, view_id: "not-a-view" }), false);
