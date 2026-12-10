@@ -1158,8 +1158,10 @@ fn dispatch(
         Request::RemoveWorkspaceShortlistItem(value) => {
             document_workspace::Workspace::remove(config, value)
         }
-        request @ (Request::ClearWorkspaceViewPins(_)
-        | Request::BeginWorkspaceEdit(_)
+        Request::ClearWorkspaceViewPins(value) => {
+            document_workspace::Workspace::clear_view_pins(config, value)
+        }
+        request @ (Request::BeginWorkspaceEdit(_)
         | Request::SaveWorkspaceEdit(_)
         | Request::CheckWorkspaceEdit(_)
         | Request::CancelWorkspaceEdit(_)) => error(
