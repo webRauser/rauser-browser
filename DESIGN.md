@@ -1206,6 +1206,7 @@ Dirty navigation offers Save, Discard and Stay. A conflict keeps the draft avail
 
 The initial Save path uses an atomic file exchange on supported local macOS APFS volumes.
 The host stages a private replacement, rechecks configured authority, file identity and the full base revision, then verifies the committed version and the displaced file.
+The exchange resolves both relative locators from the checked root and refuses to traverse symlinks.
 Save preserves existing quarantine and user attributes and retains any quarantine macOS adds to the staged file.
 An observed late conflict keeps both versions and returns a recovery outcome. A verified Save refreshes the reader and advances exact matching View pins under the active profile. Shortlist retains its checked revisions.
 The editor can check an in-session receipt after a lost acknowledgement. Managed files, provider results and unsupported files or volumes keep their reader behavior.
