@@ -1313,6 +1313,135 @@ fn browse_preserves_its_mode_and_caps_results_across_batches() {
 const VIEW_A: &str = "00000000-0000-4000-8000-000000000001";
 const VIEW_B: &str = "00000000-0000-4000-8000-000000000002";
 
+#[test]
+fn checked_phrase_fences_local_mode_changes_but_legacy_and_summaries_remain_readable() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mut config = selected(fixture.path(), None);
+    fs::write(fixture.path().join("decision.md"), "# Local fixture").unwrap();
+    write_summary(fixture.path(), "# Summary fixture");
+    let mut workspace = Workspace::default();
+    let mut phrase = SearchDocumentWorkspaceRequest {
+        protocol_version: PROTOCOL_VERSION,
+        request_id: "phrase-fixture".into(),
+        query: "fixture".into(),
+        scan_id: None,
+        summaries_only: None,
+        browse: Some(false),
+    };
+    let Response::DocumentWorkspaceBatch(initial) = workspace.search(&mut config, phrase.clone())
+    else {
+        panic!("expected a local phrase scan");
+    };
+    let knowledge = initial
+        .items
+        .iter()
+        .find(|hit| hit.kind == Kind::Knowledge)
+        .unwrap();
+    let summary = initial
+        .items
+        .iter()
+        .find(|hit| hit.kind == Kind::Summary)
+        .unwrap();
+    let mut writer = ConfigStore::load_from(fixture.path().join("config.toml"));
+    assert!(writer.refresh().is_ok());
+    let response = workspace.read_with(
+        &mut config,
+        ReadWorkspaceDocumentRequest {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "phrase-preview-fixture".into(),
+            scan_id: initial.scan_id.clone(),
+            id: knowledge.id,
+            shortlist_profile_key: None,
+            view_id: None,
+        },
+        || {
+            publish_provider(&writer, Some("http://127.0.0.1:1/search"));
+        },
+    );
+    assert!(matches!(response, Response::Error(error) if error.code == ErrorCode::Conflict));
+    assert!(
+        matches!(read(&mut workspace, &mut config, &initial.scan_id, summary.id),
+        Response::WorkspaceDocument(document) if document.body.contains("Summary fixture"))
+    );
+    phrase.scan_id = Some(initial.scan_id);
+    assert!(matches!(workspace.search(&mut config, phrase.clone()),
+        Response::Error(error) if error.code == ErrorCode::Conflict));
+    phrase.scan_id = None;
+    assert!(matches!(workspace.search(&mut config, phrase.clone()),
+        Response::Error(error) if error.code == ErrorCode::Conflict));
+    phrase.summaries_only = Some(true);
+    assert!(matches!(workspace.search(&mut config, phrase.clone()),
+        Response::DocumentWorkspaceBatch(result) if result.items.len() == 1 && result.items[0].kind == Kind::Summary));
+    phrase.summaries_only = None;
+    phrase.browse = None;
+    assert!(matches!(workspace.search(&mut config, phrase),
+        Response::DocumentWorkspaceBatch(result) if result.items.iter().any(|hit| hit.kind == Kind::Knowledge && hit.document_key.is_none())));
+}
+
+#[cfg(unix)]
+#[test]
+fn checked_scan_and_preview_recheck_named_roots_at_the_disclosure_lock() {
+    for replacing_summary in [false, true] {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path().join("home");
+        let kb = fixture.path().join("kb");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&kb).unwrap();
+        let mut config = selected_at(fixture.path().join("config.toml"), &home, Some(&kb));
+        fs::write(kb.join("decision.md"), "# Local fixture").unwrap();
+        write_summary(&home, "# Summary fixture");
+        let mut workspace = Workspace::default();
+        let request = SearchDocumentWorkspaceRequest {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "root-fence-fixture".into(),
+            query: "fixture".into(),
+            scan_id: None,
+            summaries_only: None,
+            browse: Some(false),
+        };
+        let response = if replacing_summary {
+            let Response::DocumentWorkspaceBatch(batch) =
+                workspace.search(&mut config, request.clone())
+            else {
+                panic!("expected a checked scan");
+            };
+            let summary = batch
+                .items
+                .iter()
+                .find(|hit| hit.kind == Kind::Summary)
+                .unwrap();
+            let lock = config.lock_for_read().unwrap();
+            workspace.read_with(
+                &mut config,
+                ReadWorkspaceDocumentRequest {
+                    protocol_version: PROTOCOL_VERSION,
+                    request_id: "summary-root-fence-fixture".into(),
+                    scan_id: batch.scan_id,
+                    id: summary.id,
+                    shortlist_profile_key: None,
+                    view_id: None,
+                },
+                || {
+                    let previous = fixture.path().join("previous-home");
+                    fs::rename(&home, &previous).unwrap();
+                    fs::create_dir(&home).unwrap();
+                    // The child itself is unchanged, but the parent lost its grant.
+                    fs::rename(previous.join(SUMMARIES_DIR), home.join(SUMMARIES_DIR)).unwrap();
+                    drop(lock);
+                },
+            )
+        } else {
+            let lock = config.lock_for_read().unwrap();
+            workspace.search_with(&mut config, request, || {
+                fs::rename(&kb, fixture.path().join("previous-kb")).unwrap();
+                fs::create_dir(&kb).unwrap();
+                drop(lock);
+            })
+        };
+        assert!(matches!(response, Response::Error(error) if error.code == ErrorCode::Conflict));
+    }
+}
+
 fn view_preview(
     workspace: &mut Workspace,
     config: &mut ConfigStore,
@@ -1352,6 +1481,33 @@ fn view_preview(
         panic!("{response:?}");
     };
     (doc, hit.document_key.clone().unwrap())
+}
+
+#[test]
+fn invalid_view_pin_generation_does_not_block_preview_or_global_keep() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut config = selected(folder.path(), None);
+    fs::write(folder.path().join("decision.md"), "# Fixture decision").unwrap();
+    let mut workspace = Workspace::default();
+    let (initial, _) = view_preview(&mut workspace, &mut config, PROFILE_A, VIEW_A);
+    assert!(initial.pin_token.is_some());
+    fs::write(
+        folder.path().join("workspace-view-pins.json"),
+        r#"{"kind":"workspace_view_pins","format":1,"generation":"invalid","profiles":[]}"#,
+    )
+    .unwrap();
+    let (doc, _) = view_preview(&mut workspace, &mut config, PROFILE_A, VIEW_A);
+    assert_eq!(doc.body, "# Fixture decision");
+    assert!(doc.pin_token.is_none());
+    assert!(matches!(
+        keep(
+            &mut workspace,
+            &mut config,
+            PROFILE_A,
+            &doc.keep_token.unwrap()
+        ),
+        Response::WorkspaceDocumentKept(_)
+    ));
 }
 
 fn pin(

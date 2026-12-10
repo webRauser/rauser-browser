@@ -620,6 +620,7 @@ pub(super) struct Proof {
     collection: Collection,
     reference: Reference,
     knowledge_revision: Option<String>,
+    pin_generation: Option<String>,
     expires: Instant,
     receipt: Option<String>,
 }
@@ -644,14 +645,26 @@ impl Proof {
             collection: Collection::Shortlist(profile),
             reference,
             knowledge_revision: authority.knowledge_mode.flatten(),
+            pin_generation: None,
             expires: Instant::now() + PROOF_LIFETIME,
             receipt: None,
         })
     }
 
-    pub(super) fn for_view(&self, view_id: String) -> Option<Self> {
+    pub(super) fn for_view(&self, config: &ConfigStore, view_id: String) -> Option<Self> {
         let Collection::Shortlist(profile) = &self.collection else {
             return None;
+        };
+        let (lock, mut store) = locked_store(config, StoreKind::WorkspaceViewPins).ok()?;
+        let generation = match &store.contents.generation {
+            Some(generation) => generation.clone(),
+            None => {
+                // Existing stores can gain a generation without changing their pins.
+                let generation = Uuid::new_v4().to_string();
+                store.contents.generation = Some(generation.clone());
+                store.publish(&lock, || true).ok()?;
+                generation
+            }
         };
         Some(Self {
             token: Uuid::new_v4(),
@@ -661,6 +674,7 @@ impl Proof {
             }),
             reference: self.reference.clone(),
             knowledge_revision: self.knowledge_revision.clone(),
+            pin_generation: Some(generation),
             expires: self.expires,
             receipt: None,
         })
@@ -762,7 +776,23 @@ impl StoreKind {
 struct Contents {
     kind: StoreKind,
     format: u32,
+    #[serde(
+        default,
+        deserialize_with = "read_generation",
+        skip_serializing_if = "Option::is_none"
+    )]
+    generation: Option<String>,
     profiles: Vec<Profile>,
+}
+
+fn read_generation<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    let value = String::deserialize(value)?;
+    if !valid_uuid(&value) {
+        return Err(serde::de::Error::custom("invalid View pin generation"));
+    }
+    Ok(Some(value))
 }
 
 impl Contents {
@@ -770,12 +800,17 @@ impl Contents {
         Self {
             kind,
             format: FORMAT,
+            generation: None,
             profiles: Vec::new(),
         }
     }
 
     fn valid(&self, expected: StoreKind) -> bool {
-        if self.kind != expected || self.format != FORMAT || self.total() > MAX_TOTAL {
+        if self.kind != expected
+            || self.format != FORMAT
+            || (expected == StoreKind::WorkspaceShortlist && self.generation.is_some())
+            || self.total() > MAX_TOTAL
+        {
             return false;
         }
         self.profiles.iter().enumerate().all(|(i, profile)| {
@@ -861,10 +896,10 @@ impl Contents {
         true
     }
 
-    fn clear(&mut self, key: &Collection) -> bool {
-        let old_count = self.profiles.len();
+    fn clear(&mut self, key: &Collection) {
         self.profiles.retain(|profile| &profile.key != key);
-        self.profiles.len() != old_count
+        // A timed-out Pin can be pending even when the collection is empty.
+        self.generation = Some(Uuid::new_v4().to_string());
     }
 
     #[cfg(any(target_os = "macos", test))]
@@ -1116,6 +1151,12 @@ impl Workspace {
             })
             .ok_or(Refusal::Stale)?;
             if let Some(receipt) = &proof.receipt {
+                if kind == StoreKind::WorkspaceViewPins {
+                    let (_lock, store) = locked_store(config, kind)?;
+                    if store.contents.generation != proof.pin_generation {
+                        return Err(Refusal::Stale);
+                    }
+                }
                 return Ok(receipt.clone());
             }
             refresh_config(config);
@@ -1134,6 +1175,9 @@ impl Workspace {
             let path = proof.reference.path();
             before_lock();
             let (lock, mut store) = locked_store(config, kind)?;
+            if store.contents.generation != proof.pin_generation {
+                return Err(Refusal::Stale);
+            }
             // Compare the checked handle evidence after the wait, right at
             // publication. The full digest was verified outside the lock.
             let current = || {
@@ -1310,9 +1354,8 @@ impl Workspace {
         let cleared = (|| -> Result<()> {
             let key = collection(&request.profile_key, Some(&request.view_id))?;
             let (lock, mut store) = locked_store(config, kind)?;
-            if store.contents.clear(&key) {
-                store.publish(&lock, || true).map_err(|_| Refusal::Store)?;
-            }
+            store.contents.clear(&key);
+            store.publish(&lock, || true).map_err(|_| Refusal::Store)?;
             Ok(())
         })();
         match cleared {
@@ -1329,6 +1372,87 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_an_empty_view_fences_pending_pins_and_allows_a_fresh_preview() {
+        const VIEW: &str = "00000000-0000-4000-8000-000000000001";
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let mut config = super::super::tests::selected_at(root.join("config.toml"), root, None);
+        std::fs::write(root.join("fixture.md"), "# Fixture").unwrap();
+        let profile_key = "a".repeat(64);
+        let profile = profile_digest(&profile_key).unwrap();
+        let (dir, _) = super::super::Roots::open_knowledge(&config).unwrap();
+        let path = PathBuf::from("fixture.md");
+        let read = read_checked(&dir, &path).unwrap();
+        let location = Location {
+            kind: Kind::Knowledge,
+            path,
+            digest: digest(&read.bytes),
+            instance: read.evidence.instance,
+        };
+        let global = Proof::for_preview(&config, profile, &location, &read).unwrap();
+        let scoped = global.for_view(&config, VIEW.into()).unwrap();
+        let request = |proof: &Proof, view_id: Option<&str>| KeepWorkspaceDocumentRequest {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "pin-fixture".into(),
+            profile_key: profile_key.clone(),
+            keep_token: proof.token(),
+            view_id: view_id.map(str::to_owned),
+        };
+        let delayed = request(&scoped, Some(VIEW));
+        let keep = request(&global, None);
+        let mut workspace = Workspace {
+            proof: Some(global),
+            pin_proof: Some(scoped),
+            ..Workspace::default()
+        };
+        let other_port = ConfigStore::load_from(root.join("config.toml"));
+        let clear = || {
+            assert!(matches!(
+                Workspace::clear_view_pins(
+                    &other_port,
+                    ClearWorkspaceViewPinsRequest {
+                        protocol_version: PROTOCOL_VERSION,
+                        request_id: "clear-fixture".into(),
+                        profile_key: profile_key.clone(),
+                        view_id: VIEW.into(),
+                    }
+                ),
+                Response::WorkspaceViewPinsCleared(_)
+            ));
+        };
+        let key = collection(&profile_key, Some(VIEW)).unwrap();
+        assert!(snapshot(&config, &key).unwrap().is_empty());
+        assert!(matches!(
+            workspace.keep_with(&mut config, delayed, clear),
+            Response::Error(error) if error.code == ErrorCode::Conflict
+        ));
+        assert!(snapshot(&config, &key).unwrap().is_empty());
+        assert!(matches!(
+            workspace.keep(&mut config, keep),
+            Response::WorkspaceDocumentKept(_)
+        ));
+        let legacy = std::fs::read(root.join(STORE)).unwrap();
+
+        let fresh = Proof::for_preview(&config, profile, &location, &read)
+            .unwrap()
+            .for_view(&config, VIEW.into())
+            .unwrap();
+        let pin = request(&fresh, Some(VIEW));
+        workspace.pin_proof = Some(fresh);
+        assert!(matches!(
+            workspace.keep(&mut config, pin.clone()),
+            Response::WorkspaceDocumentKept(_)
+        ));
+        assert_eq!(snapshot(&config, &key).unwrap().len(), 1);
+        clear();
+        assert!(
+            matches!(workspace.keep(&mut config, pin), Response::Error(error) if error.code == ErrorCode::Conflict)
+        );
+        assert!(snapshot(&config, &key).unwrap().is_empty());
+        assert_eq!(std::fs::read(root.join(STORE)).unwrap(), legacy);
+    }
 
     #[test]
     fn keep_refuses_a_document_edited_or_replaced_before_publication() {

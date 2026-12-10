@@ -59,6 +59,15 @@ impl Workspace {
         config: &mut ConfigStore,
         request: SearchDocumentWorkspaceRequest,
     ) -> Response {
+        self.search_with(config, request, || {})
+    }
+
+    fn search_with(
+        &mut self,
+        config: &mut ConfigStore,
+        request: SearchDocumentWorkspaceRequest,
+        before_disclosure_lock: impl FnOnce(),
+    ) -> Response {
         let id = &request.request_id;
         let browse = request.browse == Some(true);
         let query = request.query.trim();
@@ -91,16 +100,21 @@ impl Workspace {
             return unavailable(id);
         }
         let summaries_only = request.summaries_only.unwrap_or(false);
+        // Legacy version-8 readers reject unknown reply fields. An explicit
+        // browse flag opts in to checked document keys, including for phrases.
+        let include_document_keys = request.browse.is_some();
         // An active or unreadable API setting leaves the summary source independent.
-        let browse_knowledge_revision = if browse && !summaries_only {
+        let local_knowledge_revision = if include_document_keys && !summaries_only {
             Settings::local_revision(config)
         } else {
             None
         };
-        let summaries_only = summaries_only || (browse && browse_knowledge_revision.is_none());
-        // Legacy version-8 readers reject unknown reply fields. An explicit
-        // browse flag opts in to checked document keys, including for phrases.
-        let include_document_keys = request.browse.is_some();
+        if include_document_keys && !browse && !summaries_only && local_knowledge_revision.is_none()
+        {
+            self.clear_preview_proofs();
+            return stale(id);
+        }
+        let summaries_only = summaries_only || (browse && local_knowledge_revision.is_none());
         let roots = Roots::open(config, summaries_only);
         if let Some(cursor) = request.scan_id {
             let Some(scan) = self.scan.as_ref().filter(|scan| scan.id == cursor) else {
@@ -113,7 +127,7 @@ impl Workspace {
             {
                 return stale(id);
             }
-            if scan.browse_knowledge_revision != browse_knowledge_revision
+            if scan.local_knowledge_revision != local_knowledge_revision
                 || !scan.current(config, &roots)
             {
                 self.clear_preview_proofs();
@@ -127,7 +141,7 @@ impl Workspace {
                 query,
                 summaries_only,
                 include_document_keys,
-                browse_knowledge_revision,
+                local_knowledge_revision,
             ));
         }
         let Some(scan) = &mut self.scan else {
@@ -140,7 +154,13 @@ impl Workspace {
         let batch = scan.page(id, &roots);
         if !refresh_config(config)
             || !scan.current(config, &Roots::open(config, summaries_only))
-            || !scan.disclosure_current(config, None)
+            || !scan.disclosure_current(
+                config,
+                roots.root(Kind::Knowledge),
+                roots.root(Kind::Summary),
+                true,
+                before_disclosure_lock,
+            )
         {
             scan.locations.truncate(accepted);
             scan.resumable = false;
@@ -154,6 +174,15 @@ impl Workspace {
         &mut self,
         config: &mut ConfigStore,
         request: ReadWorkspaceDocumentRequest,
+    ) -> Response {
+        self.read_with(config, request, || {})
+    }
+
+    fn read_with(
+        &mut self,
+        config: &mut ConfigStore,
+        request: ReadWorkspaceDocumentRequest,
+        before_disclosure_lock: impl FnOnce(),
     ) -> Response {
         let id = &request.request_id;
         self.clear_preview_proofs();
@@ -190,11 +219,9 @@ impl Workspace {
             return unavailable(id);
         }
         if config.revision() != scan.revision
-            || scan
-                .browse_revision(Some(found.kind))
-                .is_some_and(|expected| {
-                    Settings::local_revision(config).as_deref() != Some(expected)
-                })
+            || scan.local_revision(found.kind).is_some_and(|expected| {
+                Settings::local_revision(config).as_deref() != Some(expected)
+            })
         {
             return stale(id);
         }
@@ -220,18 +247,34 @@ impl Workspace {
         };
         let proof = profile
             .and_then(|profile| shortlist::Proof::for_preview(config, profile, found, &read));
+        let pin_proof = proof
+            .as_ref()
+            .zip(request.view_id)
+            .and_then(|(proof, view_id)| proof.for_view(config, view_id));
+        // Collect editor eligibility before the final fence. Legacy v8 clients
+        // reject unfamiliar fields, so they still use the ordinary reader.
+        let editable = scan
+            .include_document_keys
+            .then(|| {
+                self.edit
+                    .preview(config, scan, request.id, &root, found, &read)
+            })
+            .flatten();
         if !refresh_config(config)
             || config.revision() != scan.revision
             || !Roots::open_source(config, found.kind)
                 .is_some_and(|(_, identity)| identity == root_id)
-            || !scan.disclosure_current(config, Some(found.kind))
+            || !scan.disclosure_current(
+                config,
+                (found.kind == Kind::Knowledge).then_some(&root),
+                (found.kind == Kind::Summary).then_some(&root),
+                found.kind == Kind::Knowledge,
+                before_disclosure_lock,
+            )
         {
             return stale(id);
         }
-        self.pin_proof = proof
-            .as_ref()
-            .zip(request.view_id)
-            .and_then(|(proof, view_id)| proof.for_view(view_id));
+        self.pin_proof = pin_proof;
         self.proof = proof;
         let (body, truncated) = preview_body(document.body);
         Response::WorkspaceDocument(WorkspaceDocument {
@@ -242,14 +285,7 @@ impl Workspace {
             truncated,
             keep_token: self.proof.as_ref().map(shortlist::Proof::token),
             pin_token: self.pin_proof.as_ref().map(shortlist::Proof::token),
-            // Legacy v8 clients reject unfamiliar response fields.
-            editable: scan
-                .include_document_keys
-                .then(|| {
-                    self.edit
-                        .preview(config, scan, request.id, &root, found, &read)
-                })
-                .flatten(),
+            editable,
         })
     }
 }
@@ -523,7 +559,7 @@ struct Scan {
     query: Option<String>,
     summaries_only: bool,
     include_document_keys: bool,
-    browse_knowledge_revision: Option<String>,
+    local_knowledge_revision: Option<String>,
     walks: [Walk; 2],
     next_walk: usize,
     locations: Vec<Location>,
@@ -558,7 +594,7 @@ impl Scan {
         query: Option<String>,
         summaries_only: bool,
         include_document_keys: bool,
-        browse_knowledge_revision: Option<String>,
+        local_knowledge_revision: Option<String>,
     ) -> Self {
         let mut skipped = 0;
         let walks = [Kind::Knowledge, Kind::Summary].map(|kind| {
@@ -587,7 +623,7 @@ impl Scan {
             query,
             summaries_only,
             include_document_keys,
-            browse_knowledge_revision,
+            local_knowledge_revision,
             walks,
             next_walk: 0,
             locations: Vec::new(),
@@ -602,25 +638,73 @@ impl Scan {
         self.revision == config.revision() && self.identity == roots.identity()
     }
 
-    fn browse_revision(&self, kind: Option<Kind>) -> Option<&str> {
+    fn local_revision(&self, kind: Kind) -> Option<&str> {
         match kind {
-            Some(Kind::Summary) => None,
-            _ => self.browse_knowledge_revision.as_deref(),
+            Kind::Summary => None,
+            Kind::Knowledge => self.local_knowledge_revision.as_deref(),
         }
     }
 
-    fn disclosure_current(&self, config: &ConfigStore, kind: Option<Kind>) -> bool {
-        let Some(local_revision) = self.browse_revision(kind) else {
+    fn disclosure_current(
+        &self,
+        config: &ConfigStore,
+        knowledge: Option<&Dir>,
+        summaries: Option<&Dir>,
+        check_local_mode: bool,
+        before_lock: impl FnOnce(),
+    ) -> bool {
+        if !self.include_document_keys {
             return revision_matches(config, &self.revision);
-        };
+        }
+        // Only bounded handle checks belong under the lock. Resolve the home
+        // grant before waiting and then check both it and the summary child.
+        let summary_home = summaries.and_then(|_| Roots::configured_home(config));
+        let checked_home = summary_home.and_then(|path| {
+            open_selected_root(path, Some(config.root_identity()?))
+                .ok()
+                .map(|(dir, _)| dir)
+        });
+        before_lock();
         let Ok(lock) = config.lock_for_read() else {
             return false;
         };
-        lock.still_names_held_file()
-            && config
+        if !lock.still_names_held_file()
+            || !config
                 .disk_revision_matches_locked(&lock, &self.revision)
                 .unwrap_or(false)
-            && Settings::local_revision(config).as_deref() == Some(local_revision)
+        {
+            return false;
+        }
+        if check_local_mode
+            && self
+                .local_revision(Kind::Knowledge)
+                .is_some_and(|expected| {
+                    Settings::local_revision(config).as_deref() != Some(expected)
+                })
+        {
+            return false;
+        }
+        let same =
+            |expected: &Dir, current: &Dir| same_directory(expected, current).unwrap_or(false);
+        if let Some(expected) = knowledge
+            && !config
+                .knowledge_base_dir()
+                .and_then(|path| Dir::open_ambient_dir(path, ambient_authority()).ok())
+                .is_some_and(|dir| same(expected, &dir))
+        {
+            return false;
+        }
+        let Some(expected) = summaries else {
+            return true;
+        };
+        summary_home
+            .zip(checked_home)
+            .and_then(|(path, home)| {
+                let named = Dir::open_ambient_dir(path, ambient_authority()).ok()?;
+                same(&home, &named).then_some(named)
+            })
+            .and_then(|home| open_child(&home, SUMMARIES_DIR).ok())
+            .is_some_and(|dir| same(expected, &dir))
     }
 
     fn source_identity(&self, kind: Kind) -> Option<&String> {
