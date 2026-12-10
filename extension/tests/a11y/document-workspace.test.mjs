@@ -1461,13 +1461,16 @@ test("Workspace keeps a conflicted draft and verifies a lost save receipt", { ti
   assert.equal(editSaves(calls).length, 2, "Check confirms the receipt without writing again");
 });
 
-test("Workspace Save before switching rows refreshes the current View and opens the next checked document", { timeout: 30_000 }, async (t) => {
+test("Workspace Save before switching rows rescans without losing the held keyless preview", { timeout: 30_000 }, async (t) => {
   const browser = await a11yBrowser(t);
   if (!browser) return;
-  t.after(() => browser.close());
+  const nextPreview = holdReply();
+  t.after(() => {
+    nextPreview.release();
+    return browser.close();
+  });
   const context = await shortlistContext(t, browser);
   const updated = { title: "Updated relay decision", body: "# Updated relay decision", key: "e".repeat(64) };
-  const nextKey = "f".repeat(64);
   const refreshedScan = "00000000-0000-4000-8000-000000000003";
   const draft = COMPLETE_SOURCE.replace("Final source line.", "Approved relay changes.");
   let saved = false;
@@ -1486,7 +1489,7 @@ test("Workspace Save before switching rows refreshes the current View and opens 
         const note = saved ? updated : { ...NOTE, key: NOTE_KEY };
         return { ...viewBatch(GATE_VIEW, [
           { ...hit(0, "knowledge", note.title), document_key: note.key },
-          { ...hit(saved ? 2 : 1, "summary", SUMMARY.title), document_key: nextKey },
+          hit(saved ? 2 : 1, "summary", SUMMARY.title),
         ]), scan_id: activeScan };
       }
       if (request.type === "read_workspace_document" && [FIRST, refreshedScan].includes(request.scan_id)) {
@@ -1494,7 +1497,9 @@ test("Workspace Save before switching rows refreshes the current View and opens 
           return { type: "error", code: "conflict", message: "The original result belongs to the previous scan." };
         }
         if (request.id === (activeScan === FIRST ? 1 : 2)) {
-          return { type: "workspace_document", body: SUMMARY.body, source_url: SUMMARY.source_url, truncated: false };
+          return nextPreview.hold(request, {
+            type: "workspace_document", body: SUMMARY.body, source_url: SUMMARY.source_url, truncated: false,
+          });
         }
         if (activeScan === refreshedScan && request.id === 0) {
           return { type: "workspace_document", body: updated.body, source_url: null, truncated: false };
@@ -1512,7 +1517,12 @@ test("Workspace Save before switching rows refreshes the current View and opens 
   await next.click();
   await page.getByRole("dialog", { name: "Unsaved changes" }).getByRole("button", { name: "Save", exact: true }).click();
   await editorRegion(page).waitFor({ state: "hidden" });
-  await readFact(page, SUMMARY);
+  // Allow the rescan either to wait for the checked preview or to reopen the
+  // keyless row in the new scan, where the original numeric ID is stale.
+  await page.waitForFunction(() => fixture.requests.some((request) =>
+    request.type === "read_workspace_document" && (request.id === 1 || request.id === 2)));
+  await nextPreview.observed;
+  nextPreview.release();
   await savedRow.waitFor();
   await readFact(page, SUMMARY);
   assert.equal(await next.getAttribute("aria-current"), "true");
@@ -1534,12 +1544,20 @@ test("Workspace Save before switching rows refreshes the current View and opens 
   assert.equal(await cold.page.evaluate(() => fixture.viewReads), 0);
 });
 
-test("Workspace Save before opening Shortlist rescans the parked View on return", { timeout: 30_000 }, async (t) => {
+test("Workspace Save and return selects the late ready pin for the checked reader", { timeout: 30_000 }, async (t) => {
   const browser = await a11yBrowser(t);
   if (!browser) return;
-  t.after(() => browser.close());
+  const readyPins = holdReply();
+  t.after(() => {
+    readyPins.release();
+    return browser.close();
+  });
   const context = await shortlistContext(t, browser);
   const updated = { title: "Saved by the relay team", key: "e".repeat(64) };
+  const entry = {
+    id: NOTE.id, state: "ready", kind: "knowledge", title: updated.title,
+    document_key: updated.key, location: NOTE.title + ".md",
+  };
   const draft = COMPLETE_SOURCE + "\nApproved on return.\n";
   let saved = false;
   const editor = markdownHost((request) => {
@@ -1552,6 +1570,14 @@ test("Workspace Save before opening Shortlist rescans the parked View on return"
     request(request, port, proofs) {
       if (saved && request.type === "search_document_workspace" && request.query === GATE_VIEW) {
         return viewBatch(GATE_VIEW, [{ ...hit(0, "knowledge", updated.title), document_key: updated.key }]);
+      }
+      if (saved && request.type === "list_workspace_shortlist" && request.view_id === FIRST) {
+        return readyPins.hold(request, { type: "workspace_shortlist", items: [entry] });
+      }
+      if (request.type === "open_workspace_shortlist_item") {
+        assert.equal(request.view_id, FIRST);
+        assert.equal(request.id, entry.id);
+        return { type: "workspace_shortlist_document", entry, body: "# " + updated.title, source_url: null, truncated: false };
       }
       return editor.request(request, port, proofs);
     },
@@ -1566,8 +1592,22 @@ test("Workspace Save before opening Shortlist rescans the parked View on return"
   await page.getByText("Keep documents from a preview to find them here.", { exact: true }).waitFor();
   assert.deepEqual(viewRequestTypes(calls), initialSearches, "Shortlist must not restart the parked search");
   await backToView(page).click();
-  await viewRow(page, updated).click();
-  await page.locator("#preview-document").getByRole("heading", { name: updated.title, exact: true }).waitFor();
+  await readyPins.observed;
+  const match = page.locator("#knowledge-list").getByRole("button", { name: new RegExp(updated.title, "u") });
+  await match.waitFor();
+  readyPins.release();
+  const pin = page.locator("#workspace-pin-list").getByRole("button", { name: "Open " + updated.title, exact: true });
+  const checkedBody = page.locator("#preview-document").getByRole("heading", { name: updated.title, exact: true });
+  await pin.waitFor();
+  await match.waitFor({ state: "hidden" });
+  await checkedBody.waitFor();
+  assert.equal(await pin.getAttribute("aria-current"), "true");
+  assert.equal(await page.locator("#workspace-pin-list > li").count(), 1);
+  const opens = calls.filter(({ request }) => request.type === "open_workspace_shortlist_item").length;
+  await pin.click();
+  await waitForReply(page, "open_workspace_shortlist_item", opens + 1);
+  await checkedBody.waitFor();
+  assert.equal(calls.findLast(({ request }) => request.type === "open_workspace_shortlist_item").response.entry.document_key, updated.key);
   assert.equal(new URL(page.url()).hash, "#" + FIRST);
   assert.deepEqual(editSaves(calls), [[BASE_REVISION, draft]]);
 });
