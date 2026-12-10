@@ -1397,7 +1397,11 @@ test("Workspace edits complete Markdown with safe Preview and dirty Stay, Discar
 test("Workspace keeps a conflicted draft and verifies a lost save receipt", { timeout: 35_000 }, async (t) => {
   const browser = await a11yBrowser(t);
   if (!browser) return;
-  t.after(() => browser.close());
+  const saveAck = holdReply();
+  t.after(() => {
+    saveAck.release();
+    return browser.close();
+  });
   const context = await shortlistContext(t, browser);
   const draft = COMPLETE_SOURCE + "\nProposed relay change.\n";
   const reconciled = LATEST_SOURCE + "\nProposed relay change.\n";
@@ -1412,7 +1416,8 @@ test("Workspace keeps a conflicted draft and verifies a lost save receipt", { ti
       receipt = { type: "workspace_edit_saved", protocol_version: 8, request_id: request.request_id,
         outcome: "saved", revision: SAVED_REVISION, title: NOTE.title, body: "# Reconciled relay evidence",
         document_key: NOTE_KEY, truncated: false };
-      return unavailable;
+      // The file was saved and the reply is delayed past the transport deadline.
+      return saveAck.hold(request, receipt);
     }
     if (request.type !== "check_workspace_edit") return;
     if (!receipt) return { type: "workspace_edit_status", state: "changed", revision: CHANGED_REVISION, text: LATEST_SOURCE };
@@ -1439,10 +1444,16 @@ test("Workspace keeps a conflicted draft and verifies a lost save receipt", { ti
   await focusOn(source);
   assert.equal(await source.inputValue(), draft, "reconcile keeps the user's buffer");
   await source.fill(reconciled);
+  await page.clock.install();
   await editorButton(page, "Save").click();
+  await saveAck.observed;
+  await page.clock.fastForward(30_001);
   await editorRegion(page).getByText(/Could not confirm Save/).waitFor();
   assert.equal(await source.isVisible(), false);
   assert.deepEqual(editSaves(calls), [[BASE_REVISION, draft], [CHANGED_REVISION, reconciled]]);
+  saveAck.release();
+  await waitForReply(page, "save_workspace_edit", 2);
+  await editorRegion(page).getByText(/Could not confirm Save/).waitFor();
   await editorButton(page, "Check").click();
   await editorRegion(page).waitFor({ state: "hidden" });
   await page.locator("#preview-document").getByRole("heading", { name: "Reconciled relay evidence" }).waitFor();
@@ -1523,12 +1534,50 @@ test("Workspace Save before switching rows refreshes the current View and opens 
   assert.equal(await cold.page.evaluate(() => fixture.viewReads), 0);
 });
 
+test("Workspace Save before opening Shortlist rescans the parked View on return", { timeout: 30_000 }, async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const updated = { title: "Saved by the relay team", key: "e".repeat(64) };
+  const draft = COMPLETE_SOURCE + "\nApproved on return.\n";
+  let saved = false;
+  const editor = markdownHost((request) => {
+    if (request.type !== "save_workspace_edit") return;
+    saved = true;
+    return { type: "workspace_edit_saved", outcome: "saved", revision: SAVED_REVISION,
+      title: updated.title, body: "# " + updated.title, document_key: updated.key, truncated: false };
+  }, () => saved ? "# " + updated.title : NOTE.body);
+  const host = {
+    request(request, port, proofs) {
+      if (saved && request.type === "search_document_workspace" && request.query === GATE_VIEW) {
+        return viewBatch(GATE_VIEW, [{ ...hit(0, "knowledge", updated.title), document_key: updated.key }]);
+      }
+      return editor.request(request, port, proofs);
+    },
+  };
+  const { page, calls } = await shortlistPage(t, context, host, FIRST, { seed: true });
+  await openMarkdown(page);
+  await markdownSource(page).fill(draft);
+  const initialSearches = viewRequestTypes(calls);
+  await shortlistOpener(page).click();
+  await page.getByRole("dialog", { name: "Unsaved changes" }).getByRole("button", { name: "Save", exact: true }).click();
+  await shortlistHeading(page).waitFor();
+  await page.getByText("Keep documents from a preview to find them here.", { exact: true }).waitFor();
+  assert.deepEqual(viewRequestTypes(calls), initialSearches, "Shortlist must not restart the parked search");
+  await backToView(page).click();
+  await viewRow(page, updated).click();
+  await page.locator("#preview-document").getByRole("heading", { name: updated.title, exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, "#" + FIRST);
+  assert.deepEqual(editSaves(calls), [[BASE_REVISION, draft]]);
+});
+
 test("Workspace keeps the draft and reports an internal Save refusal after Check confirms the current revision", async (t) => {
   const browser = await a11yBrowser(t);
   if (!browser) return;
   t.after(() => browser.close());
   const context = await shortlistContext(t, browser);
-  const refusal = "Could not stage the replacement Markdown.";
+  const refusal = "Could not finish the Markdown save.";
   const draft = COMPLETE_SOURCE + "\nKeep this unsaved relay decision.\n";
   const host = markdownHost((request) => {
     if (request.type === "save_workspace_edit") return { type: "error", code: "internal", message: refusal };
@@ -1548,7 +1597,7 @@ test("Workspace keeps the draft and reports an internal Save refusal after Check
   assert.equal(await editorButton(page, "Save").isEnabled(), true);
   assert.deepEqual(editSaves(calls), [[BASE_REVISION, draft]]);
   const messages = await editorRegion(page).getByRole("status").allTextContents();
-  assert.match(messages.join(" "), /Could not stage the replacement Markdown\./u);
+  assert.ok(messages.some((message) => message.includes(refusal)), messages.join(" "));
 });
 
 for (const action of ["Check", "Copy draft"]) {
