@@ -1956,6 +1956,8 @@ pub struct SearchDocumentWorkspaceRequest {
     pub summaries_only: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browse: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_captures: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1971,6 +1973,8 @@ pub struct DocumentWorkspaceBatch {
     pub limited: bool,
     pub knowledge_unavailable: bool,
     pub summaries_unavailable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captures_unavailable: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1990,6 +1994,7 @@ pub struct DocumentWorkspaceHit {
 pub enum DocumentWorkspaceKind {
     Knowledge,
     Summary,
+    Capture,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1379,6 +1379,7 @@ export interface SearchDocumentWorkspaceRequest {
   scan_id: string | null;
   summaries_only?: boolean;
   browse?: boolean;
+  include_captures?: boolean;
 }
 
 export interface DocumentWorkspaceBatch {
@@ -1393,6 +1394,7 @@ export interface DocumentWorkspaceBatch {
   limited: boolean;
   knowledge_unavailable: boolean;
   summaries_unavailable: boolean;
+  captures_unavailable?: boolean;
 }
 
 export interface DocumentWorkspaceHit {
@@ -1404,7 +1406,7 @@ export interface DocumentWorkspaceHit {
   document_key?: string;
 }
 
-export type DocumentWorkspaceKind = "knowledge" | "summary";
+export type DocumentWorkspaceKind = "knowledge" | "summary" | "capture";
 
 export interface ReadWorkspaceDocumentRequest {
   type: "read_workspace_document";

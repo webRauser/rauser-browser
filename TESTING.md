@@ -45,7 +45,7 @@ The required CI gate still runs the complete accessibility suite.
 
 ## Document Workspace
 
-Use a temporary picker-approved home and knowledge base containing synthetic Markdown and owned summaries.
+Use a temporary picker-approved home and knowledge base containing synthetic Markdown, captured artifact files and owned summaries.
 Verify progressive results and the saved View round trip with an isolated Chrome profile.
 Reach the Document Workspace header button beside Artifact Explorer and Stash by keyboard at a narrow sidebar width.
 Cover literal body matches, source grouping, stale previews, a replaced folder, symlink skips and the encoded frame budget.
@@ -67,7 +67,11 @@ Exercise a replaced folder and a delayed or failing configured API while an inde
 Count View searches and provider requests from the cold Shortlist route and its reader.
 
 For Markdown Workspace, use the built page to exercise Browse, one-off search, saving and managing a View, and filtering and sorting as batches arrive.
-Verify an active API receives zero Browse requests and still receives the submitted search phrase. Exercise a legacy v8 host with ordinary previews.
+Verify Browse with an active API shows a checked captured page and a checked KB site summary in one Workspace.
+Open both previews and check source links and read-only actions.
+Reject summary-only artifact files, files outside their generated locator and a substituted managed child before disclosure.
+Verify an active API receives zero Browse requests and still receives the submitted search phrase.
+Exercise a legacy v8 host with ordinary previews.
 Keep a pin in each of two Views and open a pin outside the loaded results. Check deduplication, separate Shortlist revisions, and focus through refresh and narrow-screen return.
 Open the editor with a scripted native file picker and verify full-source Save and Preview, dirty navigation, conflicted drafts, and a checked save receipt after a lost acknowledgement.
 

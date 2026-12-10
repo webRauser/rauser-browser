@@ -14,7 +14,7 @@ pub(super) fn artifact_path(artifacts_dir: &str, artifact: &ArtifactRow) -> Path
 }
 
 /// [`artifact_path`] from the `artifacts` columns it depends on.
-pub(super) fn artifact_file(
+pub(crate) fn artifact_file(
     artifacts_dir: &str,
     artifact_id: &str,
     artifact_type: &str,

@@ -4690,6 +4690,10 @@
         },
         "browse": {
           "type": "boolean"
+        },
+        "include_captures": {
+          "type": "boolean",
+          "description": "Include checked captured pages in Workspace and enable site-summary browsing with a connected search API."
         }
       }
     },
@@ -4756,6 +4760,10 @@
         },
         "summaries_unavailable": {
           "type": "boolean"
+        },
+        "captures_unavailable": {
+          "type": "boolean",
+          "description": "Present when the request includes captured pages."
         }
       }
     },
@@ -4804,7 +4812,8 @@
       "type": "string",
       "enum": [
         "knowledge",
-        "summary"
+        "summary",
+        "capture"
       ]
     },
     "ReadWorkspaceDocumentRequest": {

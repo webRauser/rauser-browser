@@ -674,7 +674,7 @@ function isWorkspaceHit(value: unknown): boolean {
   const keys = ["id", "kind", "title", "path", "snippet"];
   if (value.document_key !== undefined) keys.push("document_key");
   return hasExactKeys(value, keys) && isUnsignedInteger(value.id) && Number(value.id) < 1000 &&
-    (value.kind === "knowledge" || value.kind === "summary") &&
+    (value.kind === "knowledge" || value.kind === "summary" || value.kind === "capture") &&
     boundedScalars(value.title, 240, 1) && boundedScalars(value.path, 1024, 1) &&
     boundedScalars(value.snippet, 200) && (value.document_key === undefined || isHexDigest(value.document_key));
 }
@@ -981,13 +981,17 @@ export function isResponseShape(value: Record<string, unknown>): boolean {
             boundedScalars(hit.snippet, 800) && (hit.url === null || isBoundedString(hit.url, 2048, 1));
         });
     }
-    case "document_workspace_batch":
-      return hasExactKeys(value, ["type", "protocol_version", "request_id", "scan_id", "items", "checked", "skipped",
-        "complete", "limited", "knowledge_unavailable", "summaries_unavailable"]) &&
+    case "document_workspace_batch": {
+      const keys = ["type", "protocol_version", "request_id", "scan_id", "items", "checked", "skipped",
+        "complete", "limited", "knowledge_unavailable", "summaries_unavailable"];
+      if (value.captures_unavailable !== undefined) keys.push("captures_unavailable");
+      return hasExactKeys(value, keys) &&
         isBoundedString(value.scan_id, 36, 36) && explorerCount(value.checked) && explorerCount(value.skipped) &&
         ["complete", "limited", "knowledge_unavailable", "summaries_unavailable"].every((key) => typeof value[key] === "boolean") &&
+        (value.captures_unavailable === undefined || typeof value.captures_unavailable === "boolean") &&
         (!value.limited || value.complete === true) &&
         isBoundedList(value.items, 16, isWorkspaceHit);
+    }
     case "workspace_document": {
       const keys = ["type", "protocol_version", "request_id", "body", "source_url", "truncated"];
       if (value.keep_token !== undefined) keys.push("keep_token");
