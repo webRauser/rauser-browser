@@ -334,7 +334,7 @@ mod apfs {
         instance: [u8; 32],
         digest: [u8; 32],
         permissions: Permissions,
-        attributes: [u8; 32],
+        attributes: Attributes,
     }
 
     struct Checked {
@@ -403,10 +403,63 @@ mod apfs {
         Ok(())
     }
 
-    fn checked_attributes(file: &File) -> Result<[u8; 32]> {
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Attributes {
+        complete: [u8; 32],
+        preserved: [u8; 32],
+        quarantine: Option<[u8; 32]>,
+    }
+
+    impl Attributes {
+        fn preserves(&self, source: &Self) -> bool {
+            // Keep any quarantine macOS adds. An existing quarantine tag
+            // must survive byte-for-byte, just like other attributes.
+            self.preserved == source.preserved
+                && source
+                    .quarantine
+                    .is_none_or(|tag| self.quarantine == Some(tag))
+        }
+    }
+
+    #[derive(Default)]
+    struct AttributeDigests {
+        complete: Sha256,
+        preserved: Sha256,
+        quarantine: Option<[u8; 32]>,
+    }
+
+    impl AttributeDigests {
+        fn record(&mut self, name: &[u8], value: &[u8]) {
+            fn hash(hasher: &mut Sha256, name: &[u8], value: &[u8]) {
+                hasher.update(name);
+                hasher.update([0]);
+                hasher.update((value.len() as u64).to_be_bytes());
+                hasher.update(value);
+            }
+
+            hash(&mut self.complete, name, value);
+            // Darwin may assign different provenance to a cloned inode.
+            // Compare that attribute on the same inode, not across a clone.
+            match name {
+                b"com.apple.provenance" => {}
+                b"com.apple.quarantine" => self.quarantine = Some(digest(value)),
+                _ => hash(&mut self.preserved, name, value),
+            }
+        }
+
+        fn finish(self) -> Attributes {
+            Attributes {
+                complete: self.complete.finalize().into(),
+                preserved: self.preserved.finalize().into(),
+                quarantine: self.quarantine,
+            }
+        }
+    }
+
+    fn checked_attributes(file: &File) -> Result<Attributes> {
         const ATTRIBUTE_LIMIT: usize = 256 * 1024;
         const MAX_NAMES: usize = 4096;
-        let mut hasher = Sha256::new();
+        let mut digests = AttributeDigests::default();
         let mut names = [0; MAX_NAMES];
         let count = flistxattr(file, &mut names[..])?;
         let mut names: Vec<_> = names[..count]
@@ -428,16 +481,13 @@ mod apfs {
             let read = fgetxattr(file, name, bytes.as_mut_slice())?;
             ensure!(read == size, "extended attribute changed while reading");
             remaining -= size;
-            hasher.update(name.as_bytes());
-            hasher.update([0]);
-            hasher.update((size as u64).to_be_bytes());
-            hasher.update(&bytes[..read]);
+            digests.record(name.as_bytes(), &bytes[..read]);
         }
         ensure!(
             flistxattr_query(file)? == count,
             "extended attributes changed while reading"
         );
-        Ok(hasher.finalize().into())
+        Ok(digests.finish())
     }
 
     fn instance(file: &File) -> Option<[u8; 32]> {
@@ -1057,15 +1107,26 @@ mod apfs {
             let mut file = stage.dir.open_with(RECOVERY_FILE, &writable_options())?;
             let instance = instance(&file).context("missing staged file identity")?;
             let permissions = Permissions::file(&file)?;
-            let attributes = checked_attributes(&file)?;
             ensure!(
-                permissions == target.checked.stamp.permissions
-                    && attributes == target.checked.stamp.attributes,
+                permissions == target.checked.stamp.permissions,
                 "could not preserve file permissions"
+            );
+            let original_attributes = &target.checked.stamp.attributes;
+            let clone_attributes = checked_attributes(&file)?;
+            ensure!(
+                clone_attributes.preserves(original_attributes),
+                "could not preserve file attributes"
             );
             file.set_len(0)?;
             file.write_all(bytes)?;
             file.sync_all()?;
+            // Keep the staged inode's full post-write metadata, including
+            // provenance and quarantine, for the exact publication check.
+            let attributes = checked_attributes(&file)?;
+            ensure!(
+                attributes.preserves(&clone_attributes),
+                "could not preserve file attributes"
+            );
             stage.staged = Some(Stamp {
                 instance,
                 digest: digest(bytes),
@@ -1306,6 +1367,59 @@ mod apfs {
                 expected_revision: opened.revision.clone(),
                 text: text.into(),
             }
+        }
+
+        #[test]
+        fn clone_accepts_new_quarantine_and_preserves_all_existing_attributes_except_provenance() {
+            let attributes = |provenance: &[u8], quarantine: Option<&[u8]>, similar: &[u8]| {
+                let mut digests = AttributeDigests::default();
+                digests.record(b"com.apple.provenance", provenance);
+                digests.record(b"com.apple.provenance.extra", similar);
+                if let Some(tag) = quarantine {
+                    digests.record(b"com.apple.quarantine", tag);
+                }
+                digests.finish()
+            };
+
+            let source = attributes(b"source", None, b"ordinary");
+            let relabelled = attributes(b"clone", None, b"ordinary");
+            let quarantined = attributes(b"clone", Some(b"tag"), b"ordinary");
+            assert!(relabelled.preserves(&source));
+            assert!(quarantined.preserves(&source));
+            assert_ne!(source.complete, relabelled.complete);
+            assert_ne!(relabelled.complete, quarantined.complete);
+
+            assert!(attributes(b"source", Some(b"tag"), b"ordinary").preserves(&quarantined));
+            assert!(!relabelled.preserves(&quarantined));
+            assert!(!attributes(b"clone", Some(b"replaced"), b"ordinary").preserves(&quarantined));
+            assert!(!attributes(b"clone", Some(b"tag"), b"changed").preserves(&quarantined));
+        }
+
+        #[test]
+        fn staging_refuses_changed_preserved_attributes_without_touching_either_file() {
+            let fixture = Fixture::new(b"# Study\nOriginal\n");
+            let peer = fixture.root.join("peer.md");
+            fs::write(&peer, b"Another original\n").unwrap();
+            let root = Dir::open_ambient_dir(&fixture.root, cap_std::ambient_authority()).unwrap();
+            let target = Target::open(&root, Path::new("study.md")).unwrap();
+            rustix::fs::setxattr(
+                &fixture.file,
+                "user.markdown-fixture",
+                b"new external metadata",
+                rustix::fs::XattrFlags::empty(),
+            )
+            .unwrap();
+            let before = Checked::read(&root, "study.md").unwrap().stamp;
+            let peer_before = Checked::read(&root, "peer.md").unwrap().stamp;
+
+            let error = Stage::create(&target, Path::new("study.md"), b"draft")
+                .err()
+                .expect("staging must refuse the changed metadata");
+
+            assert_eq!(error.to_string(), "could not preserve file attributes");
+            assert_eq!(Checked::read(&root, "study.md").unwrap().stamp, before);
+            assert_eq!(Checked::read(&root, "peer.md").unwrap().stamp, peer_before);
+            assert_eq!(fixture.root.read_dir().unwrap().count(), 2);
         }
 
         #[test]
