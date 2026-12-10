@@ -1525,7 +1525,7 @@ test("Workspace Save before switching rows rescans without losing the held keyle
   nextPreview.release();
   await savedRow.waitFor();
   await readFact(page, SUMMARY);
-  assert.equal(await next.getAttribute("aria-current"), "true");
+  assert.equal(await page.locator("#preview-heading").textContent(), SUMMARY.title);
   assert.equal(page.url(), viewURL);
   assert.deepEqual(editSaves(calls), [[BASE_REVISION, draft]]);
   assert.ok(calls.some(({ response }) => response?.type === "document_workspace_batch" && response.scan_id === refreshedScan));
