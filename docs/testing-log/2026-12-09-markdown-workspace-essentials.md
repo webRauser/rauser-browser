@@ -12,3 +12,6 @@
   The trial detected an APFS clone refusal when macOS added quarantine metadata. It passed after preserving that attribute, along with the exact source bytes, BOM, CRLF, final newline choice and mode.
 - After restarting Chrome and the native host, the same View retained its sort and reopened the advanced pin outside its loaded matches.
   Shortlist marked the earlier revision changed. The journey made zero provider requests.
+- Save followed by opening another row refreshed the original View and selected the next document using fresh results.
+  Save followed by opening Shortlist deferred the View scan until return.
+  An explicit Save refusal kept its message and draft, and checking the same reconciled revision kept the editor writable.
