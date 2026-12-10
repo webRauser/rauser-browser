@@ -1757,7 +1757,7 @@ fn verified_workspace_edit_advances_only_exact_pins_in_the_active_profile() {
         &prior,
         &next
     ));
-    assert!(!shortlist::advance_pins_after_edit(
+    assert!(shortlist::advance_pins_after_edit(
         &mut config,
         PROFILE_A,
         &prior,

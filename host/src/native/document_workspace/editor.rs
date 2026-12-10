@@ -1454,6 +1454,7 @@ mod apfs {
             };
             assert_eq!(saved.outcome, WorkspaceEditOutcome::Saved);
             assert_eq!(saved.truncated, Some(true));
+            assert_eq!(saved.pins_updated, Some(true));
             let expected = original.replace("last  ", "revised \u{00e9}  ");
             assert_eq!(fs::read(&fixture.file).unwrap(), expected.as_bytes());
             assert_eq!(fs::metadata(&fixture.file).unwrap().mode() & 0o777, 0o640);
@@ -1509,7 +1510,7 @@ mod apfs {
                 Err(Refusal::Ineligible)
             ));
             let opened = fixture.open(&mut workspace);
-            fs::rename(&other, &fixture.file).unwrap();
+            crate::fsutil::rename_or_copy(&other, &fixture.file).unwrap();
             let status = fixture.check(&mut workspace, &opened);
             assert_eq!(status.state, WorkspaceEditState::Changed);
             assert!(status.text.is_none());
@@ -1539,7 +1540,11 @@ mod apfs {
                 matches!(fixture.save(&mut second, &other, "second draft"), Response::Error(error) if error.code == ErrorCode::Conflict)
             );
             assert_eq!(fs::read(&fixture.file).unwrap(), b"first draft");
-            fs::rename(&fixture.root, fixture.root.with_file_name("old-library")).unwrap();
+            crate::fsutil::rename_or_copy(
+                &fixture.root,
+                &fixture.root.with_file_name("old-library"),
+            )
+            .unwrap();
             fs::create_dir(&fixture.root).unwrap();
             fs::write(&fixture.file, b"replacement root").unwrap();
             let status = fixture.check(&mut first, &opened);

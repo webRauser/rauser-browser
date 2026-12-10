@@ -1067,6 +1067,7 @@ fn recheck_ready<T>(
 
 /// Advance only this profile's exact prior pins after a verified document save.
 /// The editor releases its publication lock before calling here.
+/// An already current or empty pin set needs no publication.
 #[cfg(any(target_os = "macos", test))]
 pub(super) fn advance_pins_after_edit(
     config: &mut ConfigStore,
@@ -1105,7 +1106,7 @@ pub(super) fn advance_pins_after_edit(
         .contents
         .advance_pins(profile, &prior.reference, &next.reference)
     {
-        return false;
+        return true;
     }
     let path = next.reference.path();
     store
