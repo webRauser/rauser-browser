@@ -14,7 +14,8 @@
         <div class="workspace-controls">
           <div class="workspace-controls" id="view-controls">
             <label for="saved-view">Saved View</label>
-            <select id="saved-view" disabled><option value="">Choose a View</option></select>
+            <select id="saved-view" disabled><option value="">Browse</option></select>
+            <button id="workspace-manage-view" type="button" hidden>Manage View</button>
             <button id="workspace-refresh" type="button" disabled>Refresh</button>
           </div>
           <button id="open-shortlist" type="button">Shortlist</button>
@@ -24,13 +25,47 @@
         </div>
       </header>
       <div id="view-status">
+        <form id="workspace-search" class="workspace-controls" aria-label="Search documents">
+          <label for="workspace-query">Search phrase</label>
+          <input id="workspace-query" type="search" autocomplete="off" spellcheck="false" />
+          <button type="submit">Search</button>
+          <button id="workspace-save-view" type="button" hidden>Save as View</button>
+        </form>
+        <p id="workspace-view-notice" class="workspace-status" role="status" hidden></p>
         <p id="workspace-status" class="workspace-status" role="status">Loading saved Views…</p>
         <p id="workspace-provider-status" class="workspace-status" role="status" hidden></p>
+        <a id="workspace-folder-settings" href="options.html#folders" target="_blank" rel="noopener" hidden>Folder settings</a>
       </div>
       <div class="workspace" id="workspace" hidden>
         <section class="document-library" id="matches" aria-labelledby="matches-heading">
-          <h2 id="matches-heading">Matches</h2>
+          <header class="library-heading">
+            <h2 id="matches-heading" tabindex="-1">Browse</h2>
+            <div class="result-controls">
+              <label for="workspace-filter">Filter loaded results</label>
+              <div class="filter-controls">
+                <input id="workspace-filter" type="search" autocomplete="off" aria-describedby="workspace-result-count" />
+                <button id="workspace-clear-filter" type="button" disabled>Clear<span class="visually-hidden"> filter</span></button>
+              </div>
+              <label for="workspace-sort">Sort</label>
+              <select id="workspace-sort">
+                <option value="source">Source order</option>
+                <option value="title-asc">Title A–Z</option>
+                <option value="title-desc">Title Z–A</option>
+              </select>
+            </div>
+            <p id="workspace-result-count" class="document-path" aria-live="polite"></p>
+          </header>
           <div class="results-scroll" id="view-results-scroll">
+            <section id="workspace-pins" hidden aria-labelledby="workspace-pins-heading">
+              <div class="pins-heading">
+                <h3 id="workspace-pins-heading" tabindex="-1">Pinned documents</h3>
+                <button id="workspace-clear-pins" type="button" hidden>Clear pins</button>
+              </div>
+              <p id="workspace-pin-list-status" class="document-path" role="status"></p>
+              <button id="workspace-recheck-pins" type="button" hidden>Recheck pins</button>
+              <ul id="workspace-pin-list"></ul>
+            </section>
+            <p id="workspace-empty" role="status" hidden></p>
             <section id="knowledge-results" hidden aria-labelledby="knowledge-heading">
               <h3 id="knowledge-heading">Knowledge base</h3>
               <ul id="knowledge-list"></ul>
@@ -56,6 +91,9 @@
             <div class="reader-actions">
               <a id="preview-source" target="_blank" rel="noopener noreferrer" hidden>Open source</a>
               <button id="workspace-keep" type="button" hidden>Keep</button>
+              <button id="workspace-pin" type="button" hidden>Pin to View</button>
+              <button id="workspace-edit" type="button" hidden>Edit</button>
+              <button id="back-to-results" type="button" hidden>Back to results</button>
               <button id="back-to-shortlist" type="button" hidden>Back to Shortlist</button>
             </div>
             <p id="keep-status" role="status"></p>
@@ -64,8 +102,28 @@
             <p id="preview-status" role="status">Select a match to read it.</p>
             <article id="preview-document" hidden></article>
           </div>
+          <div id="workspace-editor-mount" hidden></div>
         </section>
       </div>
+      <dialog id="workspace-view-dialog" aria-labelledby="workspace-view-dialog-heading">
+        <h2 id="workspace-view-dialog-heading">Manage View</h2>
+        <form id="workspace-view-form">
+          <div id="workspace-view-fields">
+            <label for="workspace-view-label">View label (optional)</label>
+            <input id="workspace-view-label" type="text" autocomplete="off" />
+            <label for="workspace-view-query">View search phrase</label>
+            <input id="workspace-view-query" type="text" autocomplete="off" spellcheck="false" />
+          </div>
+          <p id="workspace-view-confirm" hidden></p>
+          <p id="workspace-view-dialog-status" role="status"></p>
+          <div class="workspace-controls">
+            <button id="workspace-view-submit" type="submit">Save changes</button>
+            <button id="workspace-view-open-duplicate" type="button" hidden>Open existing View</button>
+            <button id="workspace-view-delete" type="button" hidden>Delete View…</button>
+            <button id="workspace-view-cancel" type="button">Cancel</button>
+          </div>
+        </form>
+      </dialog>
     </main>
     <script type="module" src="document-workspace.js"></script>
   </body>
