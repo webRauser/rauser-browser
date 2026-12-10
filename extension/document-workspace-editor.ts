@@ -54,6 +54,7 @@ interface Session {
   draft: string;
   latest: Revision | null;
   awaitingReceipt: boolean;
+  saveRejection: string | null;
 }
 
 // Use the settings operation's extended timeout for the user-driven picker.
@@ -92,6 +93,24 @@ function issuingHost(current: Session): HostClient | null {
 function authorityError(error: unknown): boolean {
   return error instanceof HostError && ["unauthorized", "not_configured", "invalid_config", "disconnected",
     "unsupported_protocol_version"].includes(error.code);
+}
+
+function rejectedSaveMessage(error: unknown): string | null {
+  if (!(error instanceof HostError)) return null;
+  switch (error.code) {
+    case "conflict":
+      return "Save was refused because the document changed. Review your draft before saving again.";
+    case "internal":
+      return "Could not finish the Markdown save. Check disk space and file permissions, then try again.";
+    case "service_unavailable":
+      return "The native host refused this Markdown save. Review the draft and file permissions before trying again.";
+    case "invalid_request":
+      return "The native host rejected the Save request. Reopen the document if the problem continues.";
+    case "cancelled":
+      return "Save was canceled. Choose Save to try again.";
+    default:
+      return null;
+  }
 }
 
 export function createWorkspaceEditor(options: WorkspaceEditorOptions): WorkspaceEditor {
@@ -394,7 +413,7 @@ export function createWorkspaceEditor(options: WorkspaceEditorOptions): Workspac
     const current: Session = {
       selection: { ...selection }, connection: host ? bind(host) : null,
       readerWasHidden: reader?.hidden ?? false, phase: "opening", work: null,
-      token: null, base: null, draft: "", latest: null, awaitingReceipt: false,
+      token: null, base: null, draft: "", latest: null, awaitingReceipt: false, saveRejection: null,
     };
     session = current;
     heading.textContent = selection.title || "Edit Markdown";
@@ -522,6 +541,7 @@ export function createWorkspaceEditor(options: WorkspaceEditorOptions): Workspac
     }
     current.work = "save";
     current.awaitingReceipt = true;
+    current.saveRejection = null;
     status.textContent = "Saving source…";
     update();
     let result: WorkspaceEditSaved;
@@ -534,6 +554,7 @@ export function createWorkspaceEditor(options: WorkspaceEditorOptions): Workspac
       if (!accepts(current)) return;
       current.work = null;
       if (authorityError(error)) {
+        if (error instanceof HostError && error.code !== "disconnected") current.awaitingReceipt = false;
         suspend();
         return;
       }
@@ -543,6 +564,8 @@ export function createWorkspaceEditor(options: WorkspaceEditorOptions): Workspac
         update();
         return;
       }
+      current.saveRejection = rejectedSaveMessage(error);
+      current.awaitingReceipt = current.saveRejection === null;
       current.phase = "recheck";
       clearText();
       await check(current, "check", action);
@@ -580,21 +603,23 @@ export function createWorkspaceEditor(options: WorkspaceEditorOptions): Workspac
         return;
       case "changed":
         if (!reply.revision || reply.text === undefined) { suspend(); return; }
-        current.latest = { revision: reply.revision, text: reply.text };
-        showConflict(current);
+        // Native Check reports changes relative to the original Open. The
+        // editor may already have accepted this exact revision and source.
+        if (reply.revision === current.base?.revision) {
+          if (reply.text !== current.base.text) { awaitCheck(current); return; }
+          showCurrent(current);
+        } else {
+          current.latest = { revision: reply.revision, text: reply.text };
+          showConflict(current);
+        }
         break;
       case "current":
         if (reply.revision && reply.revision !== current.base?.revision) {
           if (current.latest?.revision === reply.revision) showConflict(current);
           else { awaitCheck(current); return; }
         } else {
-          current.phase = "editing";
-          current.latest = null;
-          status.textContent = current.awaitingReceipt
-            ? "The source still matches your editing revision. Review your draft before saving again."
-            : "The source matches your editing revision.";
-          current.awaitingReceipt = false;
-          updateText(current);
+          if (reply.text !== undefined && reply.text !== current.base?.text) { awaitCheck(current); return; }
+          showCurrent(current);
         }
         break;
       case "saved":
@@ -635,8 +660,19 @@ export function createWorkspaceEditor(options: WorkspaceEditorOptions): Workspac
     if (!prompt.open) checkButton.focus();
   }
 
+  function showCurrent(current: Session): void {
+    current.phase = "editing";
+    current.latest = null;
+    status.textContent = current.saveRejection ?? (current.awaitingReceipt
+      ? "The source still matches your editing revision. Review your draft before saving again."
+      : "The source matches your editing revision.");
+    current.awaitingReceipt = false;
+    updateText(current);
+  }
+
   function showConflict(current: Session): void {
     current.awaitingReceipt = false;
+    current.saveRejection = null;
     current.phase = "conflict";
     status.textContent = "The file changed on disk. Compare the draft with the latest source.";
     updateText(current);
