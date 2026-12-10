@@ -72,6 +72,8 @@ Windows has CI coverage and is awaiting product acceptance. Public distribution 
 
 Use Node.js 24.14.0 and the pinned Rust toolchain. Rebuild the host and extension from the same revision, rerun development host registration after rebuilding the host, and reload the unpacked extension. Add `--no-service` to the registration command to register only the host. Use `node scripts/register-dev-host.mjs --unregister-service` to remove the development service. [Contributor workflow](docs/agents/contributing.md)
 
+Gemini CLI users can use the project-configured browser subagent for browser tasks; see [Gemini Browser Agent](.gemini/README.md) for prerequisites, safeguards, and invocation.
+
 ### Local checks
 
 For documentation-only edits, run the contributor documentation and privacy checks.
