@@ -1,21 +1,35 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  createDocumentView, documentSearchPhrase, documentViewName, listDocumentViews, removeDocumentView,
+  changedDocumentViews, createDocumentView, documentSearchPhrase, documentViewName, listDocumentViews, removeDocumentView,
   saveDocumentView, updateDocumentView, withExistingDocumentView,
 } from "../dist/document-views.js";
 
 const legacyId = "00000000-0000-4000-8000-000000000001";
+const earlyId = "00000000-0000-4000-8000-000000000002";
 const storageKey = (id) => `document-view:${id}`;
+const metadataKey = (id) => `document-view-metadata:${id}`;
+
+// The previous reader discovers Views only through string values at its original prefix.
+function legacyPhrases(entries) {
+  return Object.fromEntries(Object.entries(entries)
+    .filter(([key, value]) => /^document-view:[a-f0-9-]{36}$/.test(key) && typeof value === "string")
+    .map(([key, value]) => [key.slice("document-view:".length), value.trim()]));
+}
 
 function storage(t, initial = {}) {
   const entries = { ...initial };
   globalThis.chrome = { storage: { local: {
-    async get(key) {
-      return structuredClone(key === null ? entries : key in entries ? { [key]: entries[key] } : {});
+    async get(keys) {
+      if (keys === null) return structuredClone(entries);
+      const requested = Array.isArray(keys) ? keys : [keys];
+      return Object.fromEntries(requested.filter((key) => Object.hasOwn(entries, key))
+        .map((key) => [key, structuredClone(entries[key])]));
     },
     async set(values) { Object.assign(entries, structuredClone(values)); },
-    async remove(key) { delete entries[key]; },
+    async remove(keys) {
+      for (const key of Array.isArray(keys) ? keys : [keys]) delete entries[key];
+    },
   } } };
   t.after(() => { delete globalThis.chrome; });
   return entries;
@@ -32,12 +46,35 @@ test("a legacy View keeps its ID and exact phrase when named or sorted", async (
   const named = await updateDocumentView(legacyId, { label: "  Pilot status  ", sort: "title-desc" });
   assert.equal(named.duplicate, false);
   assert.equal(documentViewName(named.view), "Pilot status");
-  assert.deepEqual(entries[storageKey(legacyId)], { query: phrase, label: "Pilot status", sort: "title-desc" });
+  assert.deepEqual(legacyPhrases(entries), { [legacyId]: phrase });
+  assert.deepEqual(entries[metadataKey(legacyId)], { label: "Pilot status", sort: "title-desc" });
   const edited = await updateDocumentView(legacyId, { query: '"Fixture relay" decisions' });
   assert.deepEqual(edited.view, { ...named.view, query: '"Fixture relay" decisions' });
+  assert.deepEqual(legacyPhrases(entries), { [legacyId]: edited.view.query });
   const unnamed = await updateDocumentView(legacyId, { label: " " });
   assert.equal(documentViewName(unnamed.view), unnamed.view.query);
   assert.equal("label" in unnamed.view, false);
+  assert.deepEqual(await listDocumentViews(), [unnamed.view]);
+});
+
+test("early combined records stay visible and are rewritten as a phrase and metadata on update", async (t) => {
+  const early = { query: "Fixture overview", label: "Alpha view", sort: "title-asc" };
+  const legacy = { query: "Fixture notes", label: "Beta view", sort: "title-desc" };
+  const { query, ...metadata } = legacy;
+  const entries = storage(t, {
+    [storageKey(earlyId)]: early,
+    [storageKey(legacyId)]: query,
+    [metadataKey(legacyId)]: metadata,
+  });
+  assert.deepEqual(await listDocumentViews(), [{ id: earlyId, ...early }, { id: legacyId, ...legacy }]);
+
+  await updateDocumentView(earlyId, { label: "Gamma view" });
+  assert.deepEqual(legacyPhrases(entries), { [earlyId]: early.query, [legacyId]: legacy.query });
+  assert.deepEqual(await listDocumentViews(), [
+    { id: legacyId, ...legacy }, { id: earlyId, ...early, label: "Gamma view" },
+  ]);
+  assert.equal(changedDocumentViews({ [metadataKey(earlyId)]: {} }, "local"), true);
+  assert.equal(changedDocumentViews({ [metadataKey(earlyId)]: {} }, "session"), false);
 });
 
 test("duplicate create and phrase edit offer the saved View without modifying either definition", async (t) => {
@@ -49,6 +86,7 @@ test("duplicate create and phrase edit offer the saved View without modifying ei
   assert.equal(first.duplicate, false);
   assert.deepEqual(second, { view: first.view, duplicate: true });
   assert.deepEqual(await saveDocumentView("fixture relay"), first.view);
+  assert.deepEqual(legacyPhrases(entries), { [first.view.id]: "Fixture relay" });
 
   const agenda = await createDocumentView("Fixture agenda");
   const before = structuredClone(entries);
@@ -58,9 +96,10 @@ test("duplicate create and phrase edit offer the saved View without modifying ei
 });
 
 test("deletion waits for checked pin cleanup and fences later mutations of that View", async (t) => {
-  const entries = storage(t, { [storageKey(legacyId)]: "Fixture relay" });
+  const initial = { [storageKey(legacyId)]: "Fixture relay", [metadataKey(legacyId)]: { label: "Relay", sort: "title-asc" } };
+  const entries = storage(t, initial);
   await assert.rejects(removeDocumentView(legacyId, async () => { throw new Error("Cleanup unavailable"); }), /Cleanup unavailable/);
-  assert.equal(entries[storageKey(legacyId)], "Fixture relay");
+  assert.deepEqual(entries, initial);
 
   const started = Promise.withResolvers();
   const cleaned = Promise.withResolvers();
@@ -73,5 +112,6 @@ test("deletion waits for checked pin cleanup and fences later mutations of that 
   cleaned.resolve();
   await removal;
   await pin;
+  assert.deepEqual(entries, {});
   assert.deepEqual(await listDocumentViews(), []);
 });
