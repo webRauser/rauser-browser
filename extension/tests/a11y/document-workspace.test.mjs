@@ -1126,6 +1126,66 @@ test("Workspace filters delayed batches and sorts loaded results without more pr
   assert.equal(calls.some(({ request }) => request.type === "read_workspace_document"), false);
 });
 
+test("Workspace holds View deletion behind a pending Pin acknowledgement in another tab", { timeout: 35_000 }, async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  const pinAck = holdReply();
+  t.after(() => {
+    pinAck.release();
+    return browser.close();
+  });
+  const context = await shortlistContext(t, browser);
+  const shared = shortlistHost({
+    intercept(request) {
+      if (request.type === "search_document_workspace" && request.query === GATE_VIEW) {
+        return viewBatch(GATE_VIEW, [{ ...hit(0, "knowledge", NOTE.title), document_key: NOTE_KEY }]);
+      }
+    },
+  });
+  const order = [];
+  const host = {
+    async request(request, port, proofs) {
+      if (request.type === "clear_workspace_view_pins") order.push("clear");
+      const reply = await shared.request(request, port, proofs);
+      if (request.type !== "keep_workspace_document") return reply;
+      order.push("pin written");
+      await pinAck.hold(request);
+      order.push("pin reply");
+      return reply;
+    },
+  };
+  const writer = await shortlistPage(t, context, host, FIRST, { seed: true });
+  const manager = await shortlistPage(t, context, host, FIRST);
+  const viewURL = manager.page.url();
+  await writer.page.bringToFront();
+  await viewRow(writer.page, NOTE).click();
+  await writer.page.getByRole("button", { name: "Pin to View", exact: true }).click();
+  assert.equal((await pinAck.observed).view_id, FIRST);
+
+  await manager.page.bringToFront();
+  const dialog = manager.page.locator("#workspace-view-dialog");
+  await manager.page.getByRole("button", { name: "Manage View", exact: true }).click();
+  await dialog.getByRole("button", { name: "Delete View…" }).click();
+  await dialog.getByRole("button", { name: "Delete View", exact: true }).click();
+  await manager.page.waitForFunction(async () => {
+    const { held, pending } = await navigator.locks.query();
+    const isViewLock = ({ name }) => name === "brauser-document-views";
+    return held.some(isViewLock) && pending.some(isViewLock);
+  });
+  assert.deepEqual(order, ["pin written"]);
+  assert.equal(new URL(manager.page.url()).hash, "#" + FIRST);
+  assert.ok(await manager.page.evaluate(async (key) => (await chrome.storage.local.get(key))[key], "document-view:" + FIRST));
+
+  pinAck.release();
+  await manager.page.getByText("View deleted.", { exact: true }).waitFor();
+  assert.deepEqual(order, ["pin written", "pin reply", "clear"]);
+  const cleared = manager.calls.filter(({ request }) => request.type === "clear_workspace_view_pins");
+  assert.deepEqual(cleared.map(({ request }) => request.view_id), [FIRST]);
+  await manager.page.goto(viewURL);
+  await manager.page.getByText(/That View isn’t available/).waitFor();
+  assert.equal(new URL(manager.page.url()).hash, "");
+});
+
 for (const [width, theme] of [[1120, "dark"], [320, "light"]]) {
   test(`Workspace reading returns keyboard focus at ${width}px in ${theme} theme`, { timeout: 30_000 }, async (t) => {
     const browser = await a11yBrowser(t);
