@@ -106,7 +106,7 @@ interface Library {
 
 type MatchSource =
   | { type: "local"; hit: DocumentWorkspaceHit; scanId: string }
-  | { type: "provider"; hit: KnowledgeSearchHit; client: HostClient; scanId: string | undefined };
+  | { type: "provider"; hit: KnowledgeSearchHit; client: HostClient; scanId: string | undefined; revision: string };
 
 interface MatchRow {
   kind: DocumentWorkspaceKind;
@@ -174,6 +174,9 @@ let pinsChecking = false;
 let pinScope: PinScope | null = null;
 let blurredPinSelection: Selection | null = null;
 let selectedResult: MatchRow | ReferenceRow | null = null;
+let currentResultButton: HTMLButtonElement | undefined;
+let requestedPreview: { row: MatchRow; settled: Promise<boolean> } | null = null;
+let retainedReader: MatchRow | null = null;
 let checkedSelection: Selection | null = null;
 let selectedShortlistId: string | null = null;
 let keepProof: KeepProof | null = null;
@@ -232,7 +235,7 @@ function viewClient(): HostClient {
     viewHost.onHostExit(() => {
       oldPreviewHost = false;
       editor.suspend();
-      if (editContext || savedReader || (selectedResult && "source" in selectedResult && selectedResult.source.type === "local")) {
+      if (editContext || savedReader || retainedReader || (selectedResult && "source" in selectedResult && selectedResult.source.type === "local")) {
         clearPreview("The native host disconnected. Refresh to check this document again.");
       }
     });
@@ -278,8 +281,9 @@ function clearPreview(message: string): void {
   if ([sourceLink, backToResults, backToShortlist, edit].some((action) => action === document.activeElement)) {
     heading.focus({ preventScroll: true });
   }
-  if (selectedResult) resultButton(selectedResult)?.removeAttribute("aria-current");
   selectedResult = null;
+  syncResultCurrent();
+  requestedPreview = retainedReader = null;
   checkedSelection = null;
   editContext = null;
   editCheck = null;
@@ -302,6 +306,16 @@ function resultButton(row: MatchRow | ReferenceRow): HTMLButtonElement | undefin
   return "button" in row ? row.button : row.open;
 }
 
+function syncResultCurrent(): void {
+  const key = selectedResult && "source" in selectedResult ? matchKey(selectedResult) : undefined;
+  const pinned = key ? pinnedKeys.get(key)?.open : undefined;
+  const button = pinned ?? (selectedResult ? resultButton(selectedResult) : undefined);
+  if (button === currentResultButton) return;
+  currentResultButton?.removeAttribute("aria-current");
+  currentResultButton = button;
+  button?.setAttribute("aria-current", "true");
+}
+
 function displayContext(title: string, location: string): void {
   heading.textContent = title;
   path.textContent = location;
@@ -319,7 +333,7 @@ function checkedLocation(kind?: DocumentWorkspaceKind, location?: string): strin
 function selectResult(row: MatchRow | ReferenceRow, title: string, location: string, message: string, focus: boolean): void {
   clearPreview(message);
   selectedResult = row;
-  resultButton(row)?.setAttribute("aria-current", "true");
+  syncResultCurrent();
   displayContext(title, location);
   backToResults.hidden = false;
   workspace.toggleAttribute("data-reader-open", focus || pendingMemory?.reader?.open === true);
@@ -362,8 +376,8 @@ function openEditor(): void {
   void editor.open({ scanId: context.scanId, id: context.hit.id, title: context.hit.title, profileKey: context.profileKey });
 }
 
-async function preview(row: MatchRow, focus: boolean): Promise<void> {
-  if (!libraryCurrent() || row.source.type !== "local") return;
+async function preview(row: MatchRow, focus: boolean): Promise<boolean> {
+  if (!libraryCurrent() || row.source.type !== "local") return false;
   const readerTop = focus ? 0 : pendingMemory?.reader?.top ?? 0;
   const { hit, scanId } = row.source;
   const viewId = hit.document_key ? library?.view?.id : undefined;
@@ -374,7 +388,7 @@ async function preview(row: MatchRow, focus: boolean): Promise<void> {
   try {
     // A storage problem leaves the ordinary reader usable.
     const profileKey = oldPreviewHost ? undefined : await readProfileKey().catch(() => undefined);
-    if (!viewReaderCurrent(generation)) return;
+    if (!viewReaderCurrent(generation)) return false;
     const host = viewClient();
     const read = (key?: string, scope?: string) => host.call({
       type: "read_workspace_document", protocol_version: PROTOCOL_VERSION, request_id: newRequestId(),
@@ -393,7 +407,7 @@ async function preview(row: MatchRow, focus: boolean): Promise<void> {
       oldPreviewHost = true;
       return read();
     });
-    if (!viewReaderCurrent(generation)) return;
+    if (!viewReaderCurrent(generation)) return false;
     showDocument(result.body, result.source_url, result.truncated);
     readerScroll.scrollTop = readerTop;
     if (hit.document_key) checkedSelection = { type: "match", key: hit.document_key };
@@ -409,14 +423,16 @@ async function preview(row: MatchRow, focus: boolean): Promise<void> {
       editContext = { host, hit, scanId, profileKey };
       edit.hidden = false;
     }
+    return true;
   } catch (error) {
-    if (!viewReaderCurrent(generation)) return;
+    if (!viewReaderCurrent(generation)) return false;
     // The previous checked reader stays cleared when the newly checked read fails.
     if (!focus) clearPreview("Could not restore the document. " + explain(error));
     else {
       displayContext("Preview", "");
       previewStatus.textContent = "Could not read the document. " + explain(error);
     }
+    return false;
   }
 }
 
@@ -946,12 +962,8 @@ function syncSavedReader(): void {
   if (!savedReader || !libraryCurrent()) return;
   const pinned = savedReader.key ? pinnedKeys.get(savedReader.key) : undefined;
   const match = loadedMatch(savedReader.key);
-  const row = pinned ?? match ?? null;
-  if (selectedResult !== row) {
-    if (selectedResult) resultButton(selectedResult)?.removeAttribute("aria-current");
-    selectedResult = row;
-    if (row) resultButton(row)?.setAttribute("aria-current", "true");
-  }
+  selectedResult = pinned ?? match ?? null;
+  syncResultCurrent();
   checkedSelection = savedReader.key
     ? pinned ? { type: "pin", key: savedReader.key, id: pinned.entry.id } : { type: "match", key: savedReader.key }
     : null;
@@ -997,8 +1009,12 @@ function showSavedDocument(reply: WorkspaceEditSaved, selection: WorkspaceEditor
   }
   const savedRead = readGeneration;
   // The editor runs the requested navigation synchronously after handing back Save.
-  queueMicrotask(() => {
-    if (closed || library !== origin || searchGeneration !== scanGeneration) return;
+  queueMicrotask(() => { void refreshAfterSave(origin, scanGeneration, savedRead, savedSelection); });
+}
+
+async function refreshAfterSave(origin: Library, scanGeneration: number, savedRead: number, savedSelection: Selection | null): Promise<void> {
+  const current = () => !closed && library === origin && searchGeneration === scanGeneration;
+  while (current()) {
     if (showingShortlist && location.hash === SHORTLIST_HASH) {
       origin.rescanOnReturn = true;
       if (parkedMemory) parkedMemory.selection = savedSelection;
@@ -1006,11 +1022,19 @@ function showSavedDocument(reply: WorkspaceEditSaved, selection: WorkspaceEditor
     }
     if (!libraryCurrent()) return;
     const memory = rememberLibrary();
-    // A newly selected row may still be awaiting its preview on the old scan.
-    // Restore it only when its checked key is found again in the fresh results.
     memory.selection = readGeneration === savedRead && savedReader ? null : memory.selection ?? selectedResultKey();
-    void search(origin.query, memory);
-  });
+    const request = requestedPreview;
+    let readerToKeep: MatchRow | null = null;
+    if (!memory.selection && request?.row === selectedResult) {
+      // A keyless result can be checked on its issuing scan, but cannot be found in a later scan.
+      const verified = await request.settled;
+      if (!current()) return;
+      if (request !== requestedPreview || !libraryCurrent()) continue;
+      if (verified) readerToKeep = request.row;
+    }
+    void search(origin.query, memory, readerToKeep);
+    return;
+  }
 }
 
 function renderResults(): void {
@@ -1046,6 +1070,7 @@ function renderResults(): void {
     });
     group.region.hidden = !ordered.length;
   }
+  syncResultCurrent();
   const shown = visible.knowledge.length + visible.summary.length;
   resultCount.textContent = `Showing ${shown} of ${loaded.length} loaded ${loaded.length === 1 ? "result" : "results"}.` +
     (merged ? ` ${merged} shown in Pinned documents.` : "");
@@ -1140,11 +1165,11 @@ function restoreLibraryMemory(): void {
 function openResult(row: MatchRow): void {
   if (!libraryCurrent() || !visibleInResults(row.button)) return;
   pendingMemory = null;
-  if (row.source.type === "local") void preview(row, true);
-  else void previewProvider(row, row.source);
+  const settled = row.source.type === "local" ? preview(row, true) : previewProvider(row, row.source);
+  requestedPreview = { row, settled };
 }
 
-async function previewProvider(row: MatchRow, source: Extract<MatchSource, { type: "provider" }>): Promise<void> {
+async function previewProvider(row: MatchRow, source: Extract<MatchSource, { type: "provider" }>): Promise<boolean> {
   const { hit, client, scanId } = source;
   selectResult(row, hit.title, `Knowledge-base API · ${row.location}`,
     hit.snippet ? "Excerpt from the search API." : "This result has no excerpt.", true);
@@ -1153,7 +1178,7 @@ async function previewProvider(row: MatchRow, source: Extract<MatchSource, { typ
   article.textContent = hit.snippet;
   article.hidden = !hit.snippet;
   article.closest(".reader-scroll")?.scrollTo(0, 0);
-  if (!scanId || hit.id === undefined) return;
+  if (!scanId || hit.id === undefined) return !!hit.snippet;
 
   previewStatus.textContent = "Loading document…";
   try {
@@ -1161,11 +1186,13 @@ async function previewProvider(row: MatchRow, source: Extract<MatchSource, { typ
       type: "read_workspace_document", protocol_version: PROTOCOL_VERSION, request_id: newRequestId(),
       scan_id: scanId, id: hit.id,
     }, "workspace_document");
-    if (viewReaderCurrent(generation)) showDocument(result.body, hit.url, result.truncated);
-  } catch {
-    if (viewReaderCurrent(generation)) {
-      previewStatus.textContent = hit.snippet ? "Full document unavailable. Showing the search excerpt." : "Full document unavailable.";
-    }
+    if (!viewReaderCurrent(generation)) return false;
+    showDocument(result.body, hit.url, result.truncated);
+    return true;
+  } catch (error) {
+    if (!viewReaderCurrent(generation)) return false;
+    previewStatus.textContent = hit.snippet ? "Full document unavailable. Showing the search excerpt." : "Full document unavailable.";
+    return !!hit.snippet && !(error instanceof HostError && ["conflict", "unauthorized", "invalid_config", "disconnected"].includes(error.code));
   }
 }
 
@@ -1183,6 +1210,14 @@ async function searchProvider(query: string, settings: KnowledgeSearchStatus, ge
   try {
     const host = new HostClient();
     client = providerHost = host;
+    host.onHostExit(() => {
+      const selected = selectedResult && "source" in selectedResult ? selectedResult.source : undefined;
+      const retained = retainedReader?.source;
+      if ((selected?.type === "provider" && selected.client === host) ||
+          (providerHost === host && retained?.type === "provider" && retained.revision === settings.revision)) {
+        clearPreview("The native host disconnected. Refresh to check this document again.");
+      }
+    });
     const endpointHost = new URL(settings.url ?? "").host;
     const searchApi = (includeIds: boolean) => host.call({
       type: "search_knowledge_base", protocol_version: PROTOCOL_VERSION, request_id: newRequestId(),
@@ -1195,7 +1230,8 @@ async function searchProvider(query: string, settings: KnowledgeSearchStatus, ge
     });
     if (!searchCurrent(generation)) return;
     for (const hit of response.items) {
-      providerRows.push(makeMatch("knowledge", { type: "provider", hit, client: host, scanId: response.scan_id }, endpointHost));
+      providerRows.push(makeMatch("knowledge", { type: "provider", hit, client: host, scanId: response.scan_id,
+        revision: settings.revision }, endpointHost));
     }
     const count = response.items.length;
     providerStatus.textContent = `${count} ${count === 1 ? "match" : "matches"} from ${endpointHost}.` +
@@ -1233,7 +1269,7 @@ function reportProgress(batch: DocumentWorkspaceBatch, browsing: boolean): void 
   status.textContent = messages.join(" ");
 }
 
-function resetMatches(keepSavedReader = false): void {
+function resetMatches(keepReader = false): void {
   if (Object.values(matchGroups).some(({ list }) => list.contains(document.activeElement))) {
     filterInput.focus({ preventScroll: true });
   }
@@ -1246,22 +1282,28 @@ function resetMatches(keepSavedReader = false): void {
   providerRows.length = 0;
   localPending = providerPending = searchFailed = sourceUnavailable = false;
   if (showingShortlist) return;
-  if (!keepSavedReader) {
+  if (!keepReader) {
     clearPreview(SELECT_DOCUMENT);
   } else {
     // The verified body can outlive a scan, but its edit proof cannot.
     readGeneration++;
     discardProofs();
     editContext = editCheck = null;
+    requestedPreview = null;
+    if (retainedReader) {
+      selectedResult = null;
+      syncResultCurrent();
+    }
     if (document.activeElement === edit) heading.focus({ preventScroll: true });
     edit.hidden = true;
   }
 }
 
-async function search(query: string, memory: LibraryMemory | null = null): Promise<void> {
+async function search(query: string, memory: LibraryMemory | null = null, readerToKeep: MatchRow | null = null): Promise<void> {
   const generation = ++searchGeneration;
   if (library) library.rescanOnReturn = false;
-  resetMatches(savedReader !== null && memory !== null && memory.selection === null);
+  retainedReader = readerToKeep;
+  resetMatches((savedReader !== null || readerToKeep !== null) && memory !== null && memory.selection === null);
   pendingMemory = memory;
   const browsing = !query;
   localPending = true;
@@ -1270,12 +1312,14 @@ async function search(query: string, memory: LibraryMemory | null = null): Promi
   renderResults();
   if (!memory) viewResultsScroll.scrollTop = 0;
   let summariesOnly = false;
+  let providerRevision: string | undefined;
   if (!browsing) {
     try {
       const settings = await readKnowledgeSearch(viewClient());
       if (!searchCurrent(generation)) return;
       if (settings.url) {
         summariesOnly = providerPending = true;
+        providerRevision = settings.revision;
         void searchProvider(query, settings, generation);
       }
     } catch (error) {
@@ -1287,7 +1331,12 @@ async function search(query: string, memory: LibraryMemory | null = null): Promi
       }
     }
   }
-  if (summariesOnly && savedReader) clearPreview("Local Markdown is unavailable with the current source settings.");
+  if (retainedReader?.source.type === "provider" && retainedReader.source.revision !== providerRevision) {
+    clearPreview("The knowledge-base search connection changed.");
+  }
+  if (summariesOnly && (savedReader || (retainedReader?.source.type === "local" && retainedReader.kind === "knowledge"))) {
+    clearPreview("Local Markdown is unavailable with the current source settings.");
+  }
   let scanId: string | null = null;
   let includeBrowse = true;
   try {
@@ -1305,7 +1354,11 @@ async function search(query: string, memory: LibraryMemory | null = null): Promi
       if (!searchCurrent(generation)) return;
       if (scanId !== null && scanId !== batch.scan_id) throw new HostError("conflict", "The scan changed. Refresh to continue.");
       scanId = batch.scan_id;
-      if (batch.knowledge_unavailable && savedReader) clearPreview("The knowledge base is unavailable.");
+      if (batch.knowledge_unavailable && (savedReader || (retainedReader?.source.type === "local" && retainedReader.kind === "knowledge"))) {
+        clearPreview("The knowledge base is unavailable.");
+      } else if (batch.summaries_unavailable && retainedReader?.kind === "summary") {
+        clearPreview("Saved summaries are unavailable.");
+      }
       appendMatches(batch);
       localPending = !batch.complete;
       reportProgress(batch, browsing);
