@@ -163,10 +163,8 @@ mod apfs {
     const SESSION_LIFETIME: Duration = Duration::from_secs(30 * 60);
     const RECOVERY_FILE: &str = "previous.md";
     const RECOVERY_LIMIT: usize = 1024;
-    // Darwin's sys/stdio.h. The locked Rustix release does not name these
-    // flags, but passes them through to renameatx_np.
+    // Darwin's sys/stdio.h. Rustix passes this flag through to renameatx_np.
     const RENAME_NOFOLLOW_ANY: RenameFlags = RenameFlags::from_bits_retain(0x10);
-    const RENAME_RESOLVE_BENEATH: RenameFlags = RenameFlags::from_bits_retain(0x20);
     const MNT_LOCAL: u32 = 0x0000_1000;
     const MNT_RDONLY: u32 = 0x0000_0001;
 
@@ -1058,6 +1056,14 @@ mod apfs {
         Recovery(String),
     }
 
+    fn is_normal_relative_path(path: &Path) -> bool {
+        // Split the exact bytes passed to Darwin.
+        path.as_os_str()
+            .as_bytes()
+            .split(|&byte| byte == b'/')
+            .all(|part| !matches!(part, b"" | b"." | b"..") && !part.contains(&0))
+    }
+
     impl Stage {
         fn create(target: &Target, path: &Path, bytes: &[u8]) -> Result<Self> {
             let directory_name = format!(".brauser-edit-{}", Uuid::new_v4());
@@ -1153,6 +1159,13 @@ mod apfs {
             sync_after: impl FnOnce(&Dir, &Dir) -> io::Result<()>,
         ) -> Result<Published, Refusal> {
             let staged = self.staged.as_ref().ok_or(Refusal::Io)?;
+            let recovery_path = Path::new(&self.recovery_path);
+            // macOS 15 rejects RENAME_RESOLVE_BENEATH. Both lookups start
+            // at the checked root with only normal path components, and
+            // RENAME_NOFOLLOW_ANY prevents traversing symlinks on either path.
+            if !is_normal_relative_path(recovery_path) || !is_normal_relative_path(&basis.path) {
+                return Err(Refusal::Ineligible);
+            }
             if !self.still_named()
                 || require_plain_acl(&self.dir).is_err()
                 || !Checked::read(&self.dir, RECOVERY_FILE)
@@ -1169,10 +1182,10 @@ mod apfs {
             self.cleanup = false;
             if let Err(exchange_error) = renameat_with(
                 &current.root,
-                self.recovery_path.as_str(),
+                recovery_path,
                 &current.root,
                 &basis.path,
-                RenameFlags::EXCHANGE | RENAME_NOFOLLOW_ANY | RENAME_RESOLVE_BENEATH,
+                RenameFlags::EXCHANGE | RENAME_NOFOLLOW_ANY,
             ) {
                 if self.still_named()
                     && Checked::read(&self.dir, RECOVERY_FILE)
@@ -1237,6 +1250,7 @@ mod apfs {
         use brauser_protocol::{ReadWorkspaceDocumentRequest, SearchDocumentWorkspaceRequest};
 
         use super::*;
+        use crate::fsutil::rename_or_copy;
 
         struct Fixture {
             _temp: tempfile::TempDir,
@@ -1247,6 +1261,10 @@ mod apfs {
 
         impl Fixture {
             fn new(bytes: &[u8]) -> Self {
+                Self::new_in("study.md", bytes)
+            }
+
+            fn new_in(relative: &str, bytes: &[u8]) -> Self {
                 let temp = tempfile::tempdir().unwrap();
                 let path = temp.path().canonicalize().unwrap();
                 let root = path.join("library");
@@ -1258,7 +1276,8 @@ mod apfs {
                     &home,
                     Some(&root),
                 );
-                let file = root.join("study.md");
+                let file = root.join(relative);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
                 fs::write(&file, bytes).unwrap();
                 Self {
                     _temp: temp,
@@ -1285,10 +1304,11 @@ mod apfs {
                 ) else {
                     panic!("expected search batch")
                 };
+                let relative = self.file.strip_prefix(&self.root).unwrap();
                 let id = batch
                     .items
                     .iter()
-                    .find(|hit| hit.path == "study.md")
+                    .find(|hit| Path::new(&hit.path) == relative)
                     .unwrap()
                     .id;
                 let Response::WorkspaceDocument(preview) = workspace.read(
@@ -1428,7 +1448,7 @@ mod apfs {
                 "\u{feff}---\r\ntitle: A study\r\n---\r\n\r\n# Notes\r\n{}\r\nlast  ",
                 "a".repeat(150_000)
             );
-            let mut fixture = Fixture::new(original.as_bytes());
+            let mut fixture = Fixture::new_in("shelf/notes/study.md", original.as_bytes());
             fs::set_permissions(&fixture.file, fs::Permissions::from_mode(0o640)).unwrap();
             let attribute = "user.markdown-fixture";
             rustix::fs::setxattr(
@@ -1463,6 +1483,8 @@ mod apfs {
             assert_eq!(&value[..length], b"fixture label");
             assert_eq!(saved.revision, hex::encode(digest(expected.as_bytes())));
             assert_eq!(fixture.root.read_dir().unwrap().count(), 1);
+            let parent = fixture.file.parent().unwrap();
+            assert_eq!(fs::read_dir(parent).unwrap().count(), 1);
         }
 
         #[test]
@@ -1679,6 +1701,59 @@ mod apfs {
                     assert_eq!(fs::read_link(&fixture.file).unwrap(), control);
                 }
             }
+        }
+
+        #[test]
+        fn exchange_requires_normal_relative_paths() {
+            for path in ["study.md", "section/.brauser-edit-fixture/previous.md"] {
+                assert!(is_normal_relative_path(Path::new(path)), "{path:?}");
+            }
+            for path in [
+                "",
+                "/study.md",
+                "./study.md",
+                "section/./study.md",
+                "section/../study.md",
+                "section//study.md",
+                "study.md/",
+                "study\0.md",
+            ] {
+                assert!(!is_normal_relative_path(Path::new(path)), "{path:?}");
+            }
+        }
+
+        #[test]
+        fn exchange_refuses_a_late_intermediate_symlink() {
+            let original = b"# Study\nOriginal\n";
+            let unrelated = b"# Other\nOutside the chosen root\n";
+            let mut fixture = Fixture::new_in("section/study.md", original);
+            let mut workspace = Workspace::default();
+            let opened = fixture.open(&mut workspace);
+            let section = fixture.file.parent().unwrap();
+            let moved = fixture.root.parent().unwrap().join("moved");
+            let moved_original = moved.join("original.md");
+            let referent = moved.join("study.md");
+            let original_inode = fs::metadata(&fixture.file).unwrap().ino();
+            let result = save_with(
+                &mut workspace,
+                &mut fixture.config,
+                save_request(&opened, "our draft"),
+                |_| {
+                    rename_or_copy(section, &moved)?;
+                    rename_or_copy(&referent, &moved_original)?;
+                    fs::write(&referent, unrelated)?;
+                    // Both exchange paths would resolve through this link,
+                    // including the private staging entry inside the moved directory.
+                    symlink(&moved, section)
+                },
+                sync_exchange,
+            );
+            assert!(matches!(result, Err(Refusal::Stale)), "{result:?}");
+            assert_eq!(fs::read_link(section).unwrap(), moved);
+            assert_eq!(fs::read(&referent).unwrap(), unrelated);
+            assert_eq!(fs::read(&moved_original).unwrap(), original);
+            assert_eq!(fs::metadata(&moved_original).unwrap().ino(), original_inode);
+            assert_eq!(moved.read_dir().unwrap().count(), 2);
         }
 
         #[test]

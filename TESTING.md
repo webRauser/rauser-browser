@@ -72,6 +72,7 @@ Keep a pin in each of two Views and open a pin outside the loaded results. Check
 Open the editor with a scripted native file picker and verify full-source Save and Preview, dirty navigation, conflicted drafts, and a checked save receipt after a lost acknowledgement.
 
 For native APFS tests, exercise late writes at the exchange boundary and verify the retained version and installed bytes.
+Replace an intermediate directory with a symlink at that boundary and check that its referent remains unchanged.
 Check a same-byte replacement, folder revocation, inherited ACLs, and reading an eligible file larger than the preview limit.
 Compare bytes, BOM, line endings, final newline and mode after a verified save. Restart Chrome and the native host in a disposable profile, open the advanced View pin, and check the original Shortlist revision.
 
