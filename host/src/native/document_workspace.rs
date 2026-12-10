@@ -25,6 +25,7 @@ use crate::summary::{owned_summary, reader_content, summary_filename, summary_id
 use crate::vault::open_selected_root;
 use crate::vault::stash_search::{Inspection, Occupant, same_occupant};
 
+mod editor;
 mod provider;
 mod shortlist;
 
@@ -44,6 +45,7 @@ pub(super) struct Workspace {
     provider_scan: Option<provider::Scan>,
     proof: Option<shortlist::Proof>,
     pin_proof: Option<shortlist::Proof>,
+    edit: editor::EditState,
 }
 
 impl Workspace {
@@ -240,7 +242,14 @@ impl Workspace {
             truncated,
             keep_token: self.proof.as_ref().map(shortlist::Proof::token),
             pin_token: self.pin_proof.as_ref().map(shortlist::Proof::token),
-            editable: None,
+            // Legacy v8 clients reject unfamiliar response fields.
+            editable: scan
+                .include_document_keys
+                .then(|| {
+                    self.edit
+                        .preview(config, scan, request.id, &root, found, &read)
+                })
+                .flatten(),
         })
     }
 }

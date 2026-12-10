@@ -591,12 +591,14 @@ fn checked_reference(
 }
 
 /// Checked file evidence for the editor. Constructing it never takes the config lock.
+#[cfg(any(target_os = "macos", test))]
 pub(super) struct PinRevision {
     reference: Reference,
     config_revision: String,
     knowledge_revision: String,
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn pin_revision_for_edit(
     config: &ConfigStore,
     location: &Location,
@@ -865,6 +867,7 @@ impl Contents {
         self.profiles.len() != old_count
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn advance_pins(&mut self, profile: Hash, prior: &Reference, next: &Reference) -> bool {
         let mut changed = false;
         for collection in &mut self.profiles {
@@ -1029,6 +1032,7 @@ fn recheck_ready<T>(
 
 /// Advance only this profile's exact prior pins after a verified document save.
 /// The editor releases its publication lock before calling here.
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn advance_pins_after_edit(
     config: &mut ConfigStore,
     profile_key: &str,

@@ -1161,14 +1161,10 @@ fn dispatch(
         Request::ClearWorkspaceViewPins(value) => {
             document_workspace::Workspace::clear_view_pins(config, value)
         }
-        request @ (Request::BeginWorkspaceEdit(_)
-        | Request::SaveWorkspaceEdit(_)
-        | Request::CheckWorkspaceEdit(_)
-        | Request::CancelWorkspaceEdit(_)) => error(
-            request.request_id(),
-            ErrorCode::InvalidRequest,
-            "invalid or unsupported request JSON",
-        ),
+        Request::BeginWorkspaceEdit(value) => workspace.begin_edit(config, value),
+        Request::SaveWorkspaceEdit(value) => workspace.save_edit(config, value),
+        Request::CheckWorkspaceEdit(value) => workspace.check_edit(config, value),
+        Request::CancelWorkspaceEdit(value) => workspace.cancel_edit(value),
         Request::GetKnowledgeSearch(value) => knowledge_search::get(config, value),
         Request::SetKnowledgeSearch(value) => knowledge_search::set(config, value),
         Request::SearchKnowledgeBase(value) => workspace.search_provider(config, value),
