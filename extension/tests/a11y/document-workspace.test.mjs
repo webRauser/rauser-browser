@@ -9,9 +9,10 @@ const hit = (id, kind, title) => ({ id, kind, title, path: title + ".md", snippe
 
 const GATE_VIEW = "relay gate";
 const WITNESS_VIEW = "witness review";
+const NOTE_KEY = "a".repeat(64);
 const NOTE = {
   id: "10000000-0000-4000-8000-000000000001", kind: "knowledge", title: "Daylight relay signed rollout gate",
-  body: "**Approve a supervised pilot for 12 stations.**", source_url: null,
+  body: "**Approve a supervised pilot for 12 stations.**", source_url: null, document_key: NOTE_KEY,
 };
 const SUMMARY = {
   id: "10000000-0000-4000-8000-000000000002", kind: "summary", title: "Daylight relay completed witness review",
@@ -29,12 +30,20 @@ const PROVIDER = {
   type: "knowledge_search_status", revision: "provider-active", url: "https://knowledge.example.test/search",
 };
 const VIEW_REQUESTS = ["get_knowledge_search", "search_document_workspace", "search_knowledge_base"];
-const SHORTLIST_FIELDS = {
+const CHECKED_REQUEST_FIELDS = {
   keep_workspace_document: ["keep_token", "profile_key"],
   list_workspace_shortlist: ["profile_key"],
   open_workspace_shortlist_item: ["id", "profile_key"],
   remove_workspace_shortlist_item: ["id", "profile_key"],
+  clear_workspace_view_pins: ["profile_key", "view_id"],
+  begin_workspace_edit: ["id", "profile_key", "scan_id"],
+  save_workspace_edit: ["edit_token", "expected_revision", "text"],
+  check_workspace_edit: ["edit_token"],
+  cancel_workspace_edit: ["edit_token"],
 };
+const VIEW_SCOPED_REQUESTS = new Set([
+  "keep_workspace_document", "list_workspace_shortlist", "open_workspace_shortlist_item", "remove_workspace_shortlist_item",
+]);
 
 // A new page gets a fresh mock Chrome and new ports. Only its profile's
 // local storage survives tab closure, through the disposable browser context.
@@ -46,6 +55,8 @@ function bindShortlistStorage({ views, blockViewReads }) {
   fixture.blockViewReads = blockViewReads;
   fixture.accessLevels = [];
   const original = chrome.storage.local;
+  // The shared fixture needs the current values to emit matching removal events.
+  void original.set(load());
   chrome.storage.local = {
     ...original,
     async setAccessLevel({ accessLevel }) { fixture.accessLevels.push(accessLevel); },
@@ -63,6 +74,12 @@ function bindShortlistStorage({ views, blockViewReads }) {
       localStorage.setItem(key, JSON.stringify({ ...load(), ...items }));
       await original.set(items);
     },
+    async remove(keys) {
+      const entries = load();
+      for (const name of Array.isArray(keys) ? keys : [keys]) delete entries[name];
+      localStorage.setItem(key, JSON.stringify(entries));
+      await original.remove(keys);
+    },
   };
 }
 
@@ -79,17 +96,28 @@ async function shortlistPage(t, context, host, fragment, { seed = false, blockVi
   page.on("pageerror", (error) => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, []));
   const calls = [];
+  const nativeErrors = [];
+  t.after(() => assert.deepEqual(nativeErrors, []));
   // The page-local port index and tab-scoped proof map let the synthetic host
   // confirm that Keep uses the same connection that issued the preview proof.
   const proofs = new Map();
   await page.exposeFunction("fixtureNativeRequest", async (request, port) => {
-    assert.equal(request.protocol_version, 8);
     const { type, request_id, protocol_version, ...fields } = request;
-    if (SHORTLIST_FIELDS[type]) assert.deepEqual(Object.keys(fields).sort(), SHORTLIST_FIELDS[type]);
-    const call = { request, port };
-    calls.push(call);
-    call.response = await host.request(request, port, proofs);
-    return { ...call.response, protocol_version, request_id };
+    try {
+      assert.equal(protocol_version, 8);
+      if (CHECKED_REQUEST_FIELDS[type]) {
+        const expected = [...CHECKED_REQUEST_FIELDS[type]];
+        if (VIEW_SCOPED_REQUESTS.has(type) && fields.view_id !== undefined) expected.push("view_id");
+        assert.deepEqual(Object.keys(fields).sort(), expected);
+      }
+      const call = { request, port };
+      calls.push(call);
+      call.response = await host.request(request, port, proofs);
+      return { ...call.response, protocol_version, request_id };
+    } catch (error) {
+      nativeErrors.push(`${type}: ${error.message}`);
+      throw error;
+    }
   });
   const setup = { state: "configured", runs: [], pageName: "workspace", pageUrl: PAGE_URL, bridge: true };
   const views = seed ? { ["document-view:" + FIRST]: GATE_VIEW, ["document-view:" + SECOND]: WITNESS_VIEW } : null;
@@ -97,7 +125,7 @@ async function shortlistPage(t, context, host, fragment, { seed = false, blockVi
     content: "(" + installChrome.toString() + ")(" + JSON.stringify(setup) + ");(" + bindShortlistStorage.toString() +
       ")(" + JSON.stringify({ views, blockViewReads }) + ");",
   });
-  await page.goto(ORIGIN + "/document-workspace.html#" + fragment);
+  await page.goto(ORIGIN + "/document-workspace.html" + (fragment ? "#" + fragment : ""));
   return { page, calls };
 }
 
@@ -109,7 +137,7 @@ function viewDocument(scanId, id) {
 }
 
 function viewBatch(query, items, complete = true) {
-  assert.ok([GATE_VIEW, WITNESS_VIEW].includes(query));
+  assert.ok(["", GATE_VIEW, WITNESS_VIEW].includes(query));
   return {
     type: "document_workspace_batch", scan_id: query === GATE_VIEW ? FIRST : SECOND,
     complete, checked: items.length, skipped: 0, limited: false,
@@ -120,49 +148,62 @@ function viewBatch(query, items, complete = true) {
 function shortlistHost({ seed = [], provider = false, intercept } = {}) {
   const profiles = new Map();
   const states = new Map();
-  const entry = (item) => {
+  const entry = (item, viewId) => {
     const state = states.get(item.id) ?? "ready";
-    return state === "ready" ? { id: item.id, state, title: item.title, kind: item.kind } : { id: item.id, state };
+    if (state !== "ready") return { id: item.id, state };
+    return {
+      id: item.id, state, title: item.title, kind: item.kind,
+      ...(viewId && item.document_key ? { document_key: item.document_key, location: item.title + ".md" } : {}),
+    };
   };
   async function request(message, port, proofs) {
-    const override = intercept?.(message);
+    const override = intercept?.(message, port, proofs);
     if (override) return override;
     if (message.type === "get_knowledge_search") {
       return provider ? PROVIDER : { type: "knowledge_search_status", revision: "missing", url: null };
     }
     if (message.type === "search_document_workspace") {
       assert.equal(message.scan_id, null);
+      if (message.browse) {
+        assert.equal(message.query, "");
+        return viewBatch("", [hit(0, "summary", SUMMARY.title)]);
+      }
       return message.query === GATE_VIEW
         ? viewBatch(message.query, [hit(0, "knowledge", NOTE.title)])
         : viewBatch(message.query, [hit(0, "summary", SUMMARY.title), hit(1, "knowledge", NOTE.title)]);
     }
     if (message.type === "read_workspace_document") {
-      const { shortlist_profile_key: profile } = message;
+      const { shortlist_profile_key: profile, view_id: viewId } = message;
       const item = viewDocument(message.scan_id, message.id);
       const response = { type: "workspace_document", body: item.body, source_url: item.source_url, truncated: false };
       if (profile === undefined) return response;
       assert.match(profile, /^[0-9a-f]{64}$/);
       const proof = crypto.randomUUID();
       proofs.set(proof, { profile, port, item });
-      return { ...response, keep_token: proof };
+      if (!viewId || !item.document_key) return { ...response, keep_token: proof };
+      const pin = crypto.randomUUID();
+      proofs.set(pin, { profile, port, viewId, item });
+      return { ...response, keep_token: proof, pin_token: pin };
     }
-    const { profile_key: profile } = message;
+    const { profile_key: profile, view_id: viewId } = message;
     assert.match(profile, /^[0-9a-f]{64}$/);
-    if (!profiles.has(profile)) profiles.set(profile, new Map(seed.map((item) => [item.id, item])));
-    const kept = profiles.get(profile);
+    const scope = viewId ? `${profile}/${viewId}` : profile;
+    if (!profiles.has(scope)) profiles.set(scope, new Map((viewId ? [] : seed).map((item) => [item.id, item])));
+    const kept = profiles.get(scope);
     switch (message.type) {
       case "keep_workspace_document": {
         const proof = proofs.get(message.keep_token);
         assert.equal(proof?.profile, profile);
         assert.equal(proof?.port, port);
-        if (!kept.has(proof.item.id)) profiles.set(profile, new Map([[proof.item.id, proof.item], ...kept]));
+        assert.equal(proof?.viewId, viewId);
+        if (!kept.has(proof.item.id)) profiles.set(scope, new Map([[proof.item.id, proof.item], ...kept]));
         return { type: "workspace_document_kept", id: proof.item.id };
       }
       case "list_workspace_shortlist":
-        return { type: "workspace_shortlist", items: [...kept.values()].map(entry) };
+        return { type: "workspace_shortlist", items: [...kept.values()].map((item) => entry(item, viewId)) };
       case "open_workspace_shortlist_item": {
         const item = kept.get(message.id);
-        const current = item ? entry(item) : { id: message.id, state: "unavailable" };
+        const current = item ? entry(item, viewId) : { id: message.id, state: "unavailable" };
         return {
           type: "workspace_shortlist_document", entry: current, body: current.state === "ready" ? item.body : null,
           source_url: current.state === "ready" ? item.source_url : null, truncated: false,
@@ -171,6 +212,10 @@ function shortlistHost({ seed = [], provider = false, intercept } = {}) {
       case "remove_workspace_shortlist_item":
         kept.delete(message.id);
         return { type: "workspace_shortlist_removed", id: message.id };
+      case "clear_workspace_view_pins":
+        assert.ok(viewId);
+        kept.clear();
+        return { type: "workspace_view_pins_cleared", view_id: viewId };
       default:
         assert.fail("Unexpected Shortlist fixture request " + message.type);
     }
@@ -302,6 +347,10 @@ test("saved Views open from the sidebar and stream both sources", async (t) => {
     const envelope = { request_id: request.request_id, protocol_version: request.protocol_version };
     if (request.type === "get_knowledge_search") {
       return { ...envelope, type: "knowledge_search_status", revision: "missing", url: null };
+    }
+    if (request.type === "list_workspace_shortlist") {
+      assert.ok(request.view_id);
+      return { ...envelope, type: "workspace_shortlist", items: [] };
     }
     if (request.type === "read_workspace_document") {
       if (request.id === 0) await latePreview.promise;
@@ -439,6 +488,10 @@ test("Settings connects a URL and Workspace uses it independently of saved summa
   await workspace.exposeFunction("fixtureNativeRequest", async (request) => {
     const envelope = { request_id: request.request_id, protocol_version: request.protocol_version };
     if (request.type === "get_knowledge_search") return { ...provider, ...envelope };
+    if (request.type === "list_workspace_shortlist") {
+      assert.equal(request.view_id, FIRST);
+      return { ...envelope, type: "workspace_shortlist", items: [] };
+    }
     if (request.type === "search_knowledge_base") {
       assert.equal(request.expected_revision, provider.revision);
       assert.equal(request.query, "Aurora");
@@ -517,8 +570,7 @@ test("Workspace opens the selected API document on its search connection", async
         assert.equal(request.id, 0);
         return reads++ === 0 ? delayed.hold(request, document) : document;
       }
-      assert.equal(request.type, "search_document_workspace");
-      assert.equal(request.summaries_only, true);
+      if (request.type === "search_document_workspace") assert.equal(request.summaries_only, true);
       return ordinaryHost.request(request, port, proofs);
     },
   };
@@ -544,6 +596,7 @@ test("Workspace opens the selected API document on its search connection", async
   assert.equal(await preview.locator("img").count(), 0);
   assert.equal(await page.getByRole("link", { name: "Open source" }).getAttribute("href"), source);
   assert.equal(await page.getByRole("button", { name: "Keep", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).count(), 0);
   const providerPort = calls.find(({ request }) => request.type === "search_knowledge_base").port;
   assert.notEqual(calls.find(({ request }) => request.type === "search_document_workspace").port, providerPort);
   assert.deepEqual(calls.filter(({ request }) => request.type === "read_workspace_document")
@@ -676,11 +729,12 @@ test("Shortlist cold opening redacts changed and missing entries and supports ke
   ].includes(request.type)));
   assert.equal(await page.evaluate(() => fixture.viewReads), 0);
 
-  // Back from a direct URL opens the chooser. Normal search reads the summary
-  // again independently of any Shortlist reference.
+  // Back from a direct URL opens Browse. The View can still read the summary
+  // independently of its deleted Shortlist reference.
   apiActive = false;
   await page.evaluate(() => { fixture.blockViewReads = false; });
   await page.getByRole("button", { name: "Back to Views", exact: true }).click();
+  await page.getByRole("heading", { name: "Browse", exact: true }).waitFor();
   await focusOn(shortlistOpener(page));
   assert.equal(await page.getByLabel("Saved View").inputValue(), "");
   await page.getByLabel("Saved View").selectOption({ label: WITNESS_VIEW });
@@ -811,7 +865,8 @@ test("Shortlist refreshes the focused tab when another tab finishes Keep or Remo
   await shortlistOpen(writer.page, NOTE).waitFor({ state: "hidden" });
   await shortlistOpen(writer.page, SUMMARY).waitFor();
   assert.equal(await shortlistOpen(writer.page, NOTE).count(), 0);
-  assert.equal(writer.calls.filter(({ request }) => request.type === "list_workspace_shortlist").length, 2);
+  assert.equal(writer.calls.filter(({ request }) => request.type === "list_workspace_shortlist" &&
+    request.view_id === undefined).length, 2);
   assert.deepEqual(viewRequestTypes(writer.calls), ["get_knowledge_search", "search_document_workspace"]);
   assert.deepEqual(viewRequestTypes(observer.calls), []);
   assert.equal(await observer.page.evaluate(() => fixture.viewReads), 0);
@@ -840,4 +895,475 @@ test("Shortlist falls back to a normal preview when the host rejects the optiona
   assert.equal("shortlist_profile_key" in reads[1], false);
   assert.deepEqual(reads.map(({ scan_id, id }) => [scan_id, id]), [[FIRST, 0], [FIRST, 0]]);
   assert.equal(await page.getByRole("button", { name: "Keep", exact: true }).count(), 0);
+});
+
+test("Workspace saves a one-off search and maintains the View and its checked pins", { timeout: 35_000 }, async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const phrase = "assembly briefing";
+  const revisedPhrase = "assembly follow-up";
+  const firstLabel = "Assembly evidence";
+  const revisedLabel = "Assembly decisions";
+  const host = shortlistHost({
+    seed: [SUMMARY],
+    intercept(request) {
+      if (request.type !== "search_document_workspace") return;
+      if (request.query === phrase) {
+        return viewBatch(GATE_VIEW, [{ ...hit(0, "knowledge", NOTE.title), document_key: NOTE_KEY }]);
+      }
+      if (request.query === revisedPhrase) return viewBatch(WITNESS_VIEW, [hit(0, "summary", SUMMARY.title)]);
+    },
+  });
+  const { page, calls } = await shortlistPage(t, context, host, "", { seed: true });
+  const query = page.getByRole("searchbox", { name: "Search phrase" });
+  const chooser = page.getByLabel("Saved View");
+  const viewDialog = page.locator("#workspace-view-dialog");
+  const viewLabel = viewDialog.getByLabel("View label (optional)");
+  const viewPhrase = viewDialog.getByLabel("View search phrase");
+  const sort = page.getByLabel("Sort", { exact: true });
+  const manage = page.getByRole("button", { name: "Manage View", exact: true });
+  const saveChanges = viewDialog.getByRole("button", { name: "Save changes", exact: true });
+  const pin = page.getByRole("button", { name: "Pin to View", exact: true });
+  const pinnedNote = page.locator("#workspace-pin-list").getByRole("button", { name: "Open " + NOTE.title, exact: true });
+  const ordinaryNote = page.locator("#knowledge-list").getByRole("button", { name: new RegExp(NOTE.title) });
+  const searches = () => calls.filter(({ request }) => request.type === "search_document_workspace")
+    .map(({ request }) => [request.query, request.browse ?? false]);
+  const viewKeys = () => page.evaluate(async () =>
+    Object.keys(await chrome.storage.local.get(null)).filter((key) => key.startsWith("document-view:")).sort());
+
+  await page.getByRole("heading", { name: "Browse", exact: true }).waitFor();
+  await viewRow(page, SUMMARY).waitFor();
+  assert.deepEqual(viewRequestTypes(calls), ["search_document_workspace"]);
+  assert.deepEqual(searches(), [["", true]]);
+  const previousViews = await viewKeys();
+
+  await query.fill(phrase);
+  await query.press("Enter");
+  await ordinaryNote.waitFor();
+  assert.equal(await chooser.inputValue(), "search");
+  assert.deepEqual(await viewKeys(), previousViews);
+  assert.equal(new URL(page.url()).hash, "");
+  await page.getByRole("button", { name: "Save as View", exact: true }).click();
+  assert.equal(await viewPhrase.inputValue(), phrase);
+  await viewLabel.fill(firstLabel);
+  await viewDialog.getByRole("button", { name: "Save View", exact: true }).click();
+  await page.getByRole("heading", { name: firstLabel, exact: true }).waitFor();
+  await ordinaryNote.waitFor();
+  const viewURL = page.url();
+  const viewId = new URL(viewURL).hash.slice(1);
+  assert.match(viewId, /^[a-f0-9-]{36}$/u);
+  assert.equal(await chooser.inputValue(), viewId);
+  assert.deepEqual(await viewKeys(), [...previousViews, "document-view:" + viewId].sort());
+
+  await sort.selectOption("title-desc");
+  await page.waitForFunction(async (key) =>
+    (await chrome.storage.local.get(key))[key]?.sort === "title-desc", "document-view:" + viewId);
+  await ordinaryNote.click();
+  await readFact(page, NOTE);
+  await pin.click();
+  await pinnedNote.waitFor();
+  await ordinaryNote.waitFor({ state: "hidden" });
+  assert.equal(await pinnedNote.count(), 1);
+  assert.equal(await pin.isVisible(), false);
+  const kept = calls.find(({ request }) => request.type === "keep_workspace_document");
+  const preview = calls.findLast(({ request }) => request.type === "read_workspace_document");
+  assert.equal(kept.request.view_id, viewId);
+  assert.equal(kept.request.keep_token, preview.response.pin_token);
+  assert.equal(kept.port, preview.port);
+
+  const beforeRename = searches();
+  await manage.click();
+  await viewLabel.fill(revisedLabel);
+  await saveChanges.click();
+  await page.getByRole("heading", { name: revisedLabel, exact: true }).waitFor();
+  await readFact(page, NOTE);
+  assert.equal(page.url(), viewURL);
+  assert.deepEqual(searches(), beforeRename);
+  assert.equal(await sort.inputValue(), "title-desc");
+
+  await manage.click();
+  await viewPhrase.fill(" WITNESS REVIEW ");
+  await saveChanges.click();
+  await viewDialog.getByRole("button", { name: "Open existing View" }).waitFor();
+  assert.equal(page.url(), viewURL);
+  assert.deepEqual(searches(), beforeRename);
+  await viewPhrase.fill(revisedPhrase);
+  await saveChanges.click();
+  await viewRow(page, SUMMARY).waitFor();
+  await pinnedNote.waitFor();
+  assert.equal(page.url(), viewURL);
+  assert.equal(await sort.inputValue(), "title-desc");
+  assert.deepEqual(searches(), [...beforeRename, [revisedPhrase, false]]);
+
+  await chooser.selectOption(SECOND);
+  await page.getByRole("heading", { name: WITNESS_VIEW, exact: true }).waitFor();
+  await page.getByText("Pin a document from its preview to find it here.").waitFor();
+  assert.equal(await pinnedNote.count(), 0, "pins belong to one View");
+  await chooser.selectOption(viewId);
+  await pinnedNote.click();
+  await readFact(page, NOTE);
+  assert.equal(calls.findLast(({ request }) => request.type === "open_workspace_shortlist_item").request.view_id, viewId);
+  assert.equal(await page.getByRole("button", { name: "Edit", exact: true }).isVisible(), false);
+  const opensBeforeRefresh = calls.filter(({ request }) => request.type === "open_workspace_shortlist_item").length;
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await waitForReply(page, "open_workspace_shortlist_item", opensBeforeRefresh + 1);
+  await readFact(page, NOTE);
+  assert.equal(await sort.inputValue(), "title-desc");
+
+  await manage.click();
+  await viewDialog.getByRole("button", { name: "Delete View…" }).click();
+  await viewDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await viewDialog.waitFor({ state: "hidden" });
+  assert.equal(page.url(), viewURL);
+  assert.equal(calls.some(({ request }) => request.type === "clear_workspace_view_pins"), false);
+  await manage.click();
+  await viewDialog.getByRole("button", { name: "Delete View…" }).click();
+  await viewDialog.getByRole("button", { name: "Delete View", exact: true }).click();
+  await page.getByText("View deleted.", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Browse", exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, "");
+  assert.deepEqual(await viewKeys(), previousViews);
+  assert.deepEqual(calls.filter(({ request }) => request.type === "clear_workspace_view_pins")
+    .map(({ request }) => request.view_id), [viewId]);
+  await shortlistOpener(page).click();
+  await shortlistOpen(page, SUMMARY).waitFor();
+  assert.equal(await shortlistOpen(page, NOTE).count(), 0);
+
+  await page.goto(viewURL);
+  await page.getByText(/That View isn’t available/).waitFor();
+  await viewRow(page, SUMMARY).waitFor();
+  assert.equal(new URL(page.url()).hash, "");
+  assert.deepEqual(searches().slice(-1), [["", true]]);
+});
+
+test("Workspace filters delayed batches and sorts loaded results without more provider calls", { timeout: 35_000 }, async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  const continuation = holdReply();
+  const provider = holdReply();
+  t.after(() => {
+    continuation.release();
+    provider.release();
+    return browser.close();
+  });
+  const context = await shortlistContext(t, browser);
+  const host = shortlistHost({
+    provider: true,
+    intercept(request) {
+      if (request.type === "search_knowledge_base") {
+        assert.equal(request.query, WITNESS_VIEW);
+        assert.equal(request.expected_revision, PROVIDER.revision);
+        return provider.hold(request, { type: "knowledge_search_results", limited: true, items: [
+          { title: "Zulu reply", snippet: "", url: null },
+          { title: "Alpha reply", snippet: "", url: null },
+        ] });
+      }
+      if (request.type !== "search_document_workspace" || request.browse) return;
+      assert.equal(request.summaries_only, true);
+      if (request.scan_id === null) {
+        return viewBatch(WITNESS_VIEW, [
+          { ...hit(0, "summary", "Zulu summary"), path: "Field notes/relay.md" },
+          hit(1, "summary", "Atlas summary"),
+        ], false);
+      }
+      assert.equal(request.scan_id, SECOND);
+      return continuation.hold(request, {
+        ...viewBatch(WITNESS_VIEW, [hit(2, "summary", "Field notice"), hit(3, "summary", "Middle summary")]),
+        checked: 4, limited: true,
+      });
+    },
+  });
+  const { page, calls } = await shortlistPage(t, context, host, "", { seed: true });
+  const filter = page.getByRole("searchbox", { name: "Filter loaded results" });
+  const sort = page.getByLabel("Sort", { exact: true });
+  const titles = (list) => page.locator(`#${list} .match strong`).allTextContents();
+  await viewRow(page, SUMMARY).waitFor();
+  assert.deepEqual(viewRequestTypes(calls), ["search_document_workspace"], "Browse skips the active API");
+  await page.getByLabel("Saved View").selectOption(SECOND);
+  await page.getByRole("button", { name: /Zulu summary/ }).waitFor();
+  await Promise.all([continuation.observed, provider.observed]);
+  await filter.fill("FIELD");
+  assert.deepEqual(await titles("summary-list"), ["Zulu summary"]);
+  await page.getByText("Showing 1 of 2 loaded results.").waitFor();
+  await sort.selectOption("title-asc");
+  continuation.release();
+  provider.release();
+  await page.getByText("Showing 2 of 6 loaded results.").waitFor();
+  assert.deepEqual(await titles("summary-list"), ["Field notice", "Zulu summary"]);
+  assert.deepEqual(await titles("knowledge-list"), []);
+  await page.getByText(/1,000-result limit/).waitFor();
+  await page.getByText(/Showing the first 50 results/).waitFor();
+  await page.getByRole("button", { name: "Clear filter" }).click();
+  await focusOn(filter);
+  assert.deepEqual(await titles("summary-list"), ["Atlas summary", "Field notice", "Middle summary", "Zulu summary"]);
+  assert.deepEqual(await titles("knowledge-list"), ["Alpha reply", "Zulu reply"]);
+  await sort.selectOption("title-desc");
+  assert.deepEqual(await titles("summary-list"), ["Zulu summary", "Middle summary", "Field notice", "Atlas summary"]);
+  assert.deepEqual(await titles("knowledge-list"), ["Zulu reply", "Alpha reply"]);
+  await sort.selectOption("source");
+  assert.deepEqual(await titles("summary-list"), ["Zulu summary", "Atlas summary", "Field notice", "Middle summary"]);
+  assert.deepEqual(await titles("knowledge-list"), ["Zulu reply", "Alpha reply"]);
+  assert.deepEqual(viewRequestTypes(calls).sort(), [
+    "get_knowledge_search", "search_document_workspace", "search_document_workspace", "search_document_workspace",
+    "search_knowledge_base",
+  ]);
+  assert.equal(calls.some(({ request }) => request.type === "read_workspace_document"), false);
+});
+
+for (const [width, theme] of [[1120, "dark"], [320, "light"]]) {
+  test(`Workspace reading returns keyboard focus at ${width}px in ${theme} theme`, { timeout: 30_000 }, async (t) => {
+    const browser = await a11yBrowser(t);
+    if (!browser) return;
+    t.after(() => browser.close());
+    const context = await shortlistContext(t, browser, width);
+    const { page } = await shortlistPage(t, context, shortlistHost(), SECOND, { seed: true });
+    if (theme === "light") await page.locator("[data-theme-toggle]").click();
+    const row = viewRow(page, SUMMARY);
+    const back = page.getByRole("button", { name: "Back to results", exact: true });
+    const filter = page.getByRole("searchbox", { name: "Filter loaded results" });
+    await row.waitFor();
+    await activate(page, row);
+    await readFact(page, SUMMARY);
+    await focusOn(page.locator("#preview-heading"));
+    await activate(page, back);
+    await focusOn(row);
+    await activate(page, row);
+    await readFact(page, SUMMARY);
+    await filter.fill("no matching result");
+    await row.waitFor({ state: "hidden" });
+    await activate(page, back);
+    await focusOn(filter);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await audit(t, page, `document-workspace/${width}px/${theme}/reader`);
+  });
+}
+
+const EDIT_TOKEN = "20000000-0000-4000-8000-000000000001";
+const BASE_REVISION = "b".repeat(64);
+const CHANGED_REVISION = "c".repeat(64);
+const SAVED_REVISION = "d".repeat(64);
+const COMPLETE_SOURCE = "---\ntitle: Relay evidence\n---\n\n# Relay evidence\n\nFinal source line.\n";
+const LATEST_SOURCE = "---\ntitle: Relay evidence\n---\n\n# Relay evidence\n\nAnother editor saved this line.\n";
+const OLD_REQUEST = { type: "error", code: "invalid_request", message: "invalid or unsupported request JSON" };
+
+function markdownHost(reply, readerBody = () => NOTE.body) {
+  let selection;
+  return shortlistHost({
+    intercept(request, port) {
+      if (request.type === "search_document_workspace" && request.query === GATE_VIEW) {
+        return viewBatch(GATE_VIEW, [{ ...hit(0, "knowledge", NOTE.title), document_key: NOTE_KEY }]);
+      }
+      if (request.type === "read_workspace_document" && request.scan_id === FIRST && request.id === 0) {
+        assert.match(request.shortlist_profile_key, /^[a-f0-9]{64}$/u);
+        selection = { request, port };
+        return { type: "workspace_document", body: readerBody(), source_url: null, truncated: false, editable: true };
+      }
+      if (request.type === "begin_workspace_edit") {
+        assert.deepEqual([request.scan_id, request.id, request.profile_key, port],
+          [selection.request.scan_id, selection.request.id, selection.request.shortlist_profile_key, selection.port]);
+        return reply(request) ?? { type: "workspace_edit_opened", edit_token: EDIT_TOKEN,
+          revision: BASE_REVISION, text: COMPLETE_SOURCE };
+      }
+      if (["save_workspace_edit", "check_workspace_edit", "cancel_workspace_edit"].includes(request.type)) {
+        assert.equal(port, selection.port);
+        assert.equal(request.edit_token, EDIT_TOKEN);
+        if (request.type === "cancel_workspace_edit") return { type: "workspace_edit_canceled" };
+        const response = reply(request);
+        assert.ok(response, `Expected a synthetic reply for ${request.type}`);
+        return response;
+      }
+    },
+  });
+}
+
+const editorRegion = (page) => page.locator("#workspace-editor-mount");
+const editorButton = (page, name) => editorRegion(page).getByRole("button", { name, exact: true });
+const markdownSource = (page) => editorRegion(page).getByRole("textbox", { name: "Markdown source", exact: true });
+const editButton = (page) => page.getByRole("button", { name: "Edit", exact: true });
+const editSaves = (calls) => calls.filter(({ request }) => request.type === "save_workspace_edit")
+  .map(({ request }) => [request.expected_revision, request.text]);
+
+async function openMarkdown(page) {
+  await viewRow(page, NOTE).click();
+  await editButton(page).click();
+  await markdownSource(page).waitFor();
+}
+
+async function discardMarkdown(page) {
+  await editorButton(page, "Cancel").click();
+  await page.getByRole("dialog", { name: "Unsaved changes" }).getByRole("button", { name: "Discard" }).click();
+  await editorRegion(page).waitFor({ state: "hidden" });
+}
+
+test("Workspace edits complete Markdown with safe Preview and dirty Stay, Discard and Save", { timeout: 40_000 }, async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const draft = COMPLETE_SOURCE + "\n<b>Literal markup</b>\n\n![Pixel](https://outside.example.test/pixel.png)\n\n[Local](file:///fixture.md)\n";
+  let savedBody = NOTE.body;
+  const host = markdownHost((request) => {
+    if (request.type !== "save_workspace_edit") return;
+    savedBody = "# Saved relay decision";
+    return { type: "workspace_edit_saved", outcome: "saved", revision: SAVED_REVISION,
+      title: NOTE.title, body: savedBody, truncated: false, document_key: NOTE_KEY, pins_updated: true };
+  }, () => savedBody);
+  const { page, calls } = await shortlistPage(t, context, host, FIRST, { seed: true });
+  const source = markdownSource(page);
+  const prompt = page.getByRole("dialog", { name: "Unsaved changes" });
+  await openMarkdown(page);
+  await focusOn(source);
+  assert.equal(await source.inputValue(), COMPLETE_SOURCE, "the editor receives full source instead of the reader excerpt");
+  assert.equal(await editorButton(page, "Save").isDisabled(), true);
+  const wrap = editorRegion(page).getByRole("checkbox", { name: "Wrap lines" });
+  await wrap.uncheck();
+  assert.equal(await source.getAttribute("wrap"), "off");
+  await wrap.check();
+  await editorButton(page, "Find in source").click();
+  const find = editorRegion(page).getByRole("searchbox", { name: "Find in Markdown source" });
+  await find.fill("Final source line");
+  await find.press("Enter");
+  assert.equal(await source.evaluate((field) => field.value.slice(field.selectionStart, field.selectionEnd)), "Final source line");
+  await source.press("Escape");
+  await focusOn(editorButton(page, "Find in source"));
+  await source.fill(draft);
+  await editorButton(page, "Preview").click();
+  const rendered = editorRegion(page).getByRole("article", { name: "Markdown preview" });
+  await rendered.getByText("<b>Literal markup</b>", { exact: true }).waitFor();
+  assert.equal(await rendered.locator("b, img, a").count(), 0);
+  assert.deepEqual(editSaves(calls), []);
+  await audit(t, page, "document-workspace/editor-preview/dark");
+  await editorButton(page, "Write").click();
+  assert.equal(await source.inputValue(), draft);
+
+  await editorButton(page, "Cancel").click();
+  await focusOn(prompt.getByRole("button", { name: "Stay", exact: true }));
+  await prompt.getByRole("button", { name: "Stay", exact: true }).click();
+  await focusOn(source);
+  assert.equal(await source.inputValue(), draft);
+  assert.deepEqual(editSaves(calls), []);
+  await discardMarkdown(page);
+  await waitForReply(page, "cancel_workspace_edit");
+  await readFact(page, NOTE);
+  assert.deepEqual(editSaves(calls), []);
+
+  await openMarkdown(page);
+  assert.equal(await source.inputValue(), COMPLETE_SOURCE);
+  const replacement = COMPLETE_SOURCE.replace("Final source line.", "Saved relay decision.");
+  await source.fill(replacement);
+  await editorButton(page, "Cancel").click();
+  await prompt.getByRole("button", { name: "Save", exact: true }).click();
+  await editorRegion(page).waitFor({ state: "hidden" });
+  await page.locator("#preview-document").getByRole("heading", { name: "Saved relay decision" }).waitFor();
+  assert.deepEqual(editSaves(calls), [[BASE_REVISION, replacement]]);
+});
+
+test("Workspace keeps a conflicted draft and verifies a lost save receipt", { timeout: 35_000 }, async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const draft = COMPLETE_SOURCE + "\nProposed relay change.\n";
+  const reconciled = LATEST_SOURCE + "\nProposed relay change.\n";
+  let receipt;
+  let receiptChecks = 0;
+  const unavailable = { type: "error", code: "service_unavailable", message: "Fixture reply unavailable." };
+  const host = markdownHost((request) => {
+    if (request.type === "save_workspace_edit") {
+      if (request.expected_revision === BASE_REVISION) {
+        return { type: "error", code: "conflict", message: "The file changed on disk." };
+      }
+      receipt = { type: "workspace_edit_saved", protocol_version: 8, request_id: request.request_id,
+        outcome: "saved", revision: SAVED_REVISION, title: NOTE.title, body: "# Reconciled relay evidence",
+        document_key: NOTE_KEY, truncated: false };
+      return unavailable;
+    }
+    if (request.type !== "check_workspace_edit") return;
+    if (!receipt) return { type: "workspace_edit_status", state: "changed", revision: CHANGED_REVISION, text: LATEST_SOURCE };
+    if (receiptChecks++ === 0) return unavailable;
+    return { type: "workspace_edit_status", state: "saved", revision: SAVED_REVISION, result: receipt };
+  }, () => receipt?.body ?? NOTE.body);
+  const { page, calls } = await shortlistPage(t, context, host, FIRST, { seed: true });
+  await page.locator("[data-theme-toggle]").click();
+  await openMarkdown(page);
+  const source = markdownSource(page);
+  const latest = editorRegion(page).getByRole("textbox", { name: "Latest Markdown on disk", exact: true });
+  await source.fill(draft);
+  await source.press("Control+s");
+  await latest.waitFor();
+  assert.equal(await latest.inputValue(), LATEST_SOURCE);
+  assert.equal(await source.inputValue(), draft);
+  assert.equal(await editorButton(page, "Save").isDisabled(), true);
+  await editorButton(page, "Copy draft").click();
+  await editorRegion(page).getByText(/Draft copied/).waitFor();
+  assert.deepEqual(await page.evaluate(() => fixture.copied), [draft]);
+  await audit(t, page, "document-workspace/conflict/light");
+
+  await editorButton(page, "Reconcile draft").click();
+  await focusOn(source);
+  assert.equal(await source.inputValue(), draft, "reconcile keeps the user's buffer");
+  await source.fill(reconciled);
+  await editorButton(page, "Save").click();
+  await editorRegion(page).getByText(/Could not confirm Save/).waitFor();
+  assert.equal(await source.isVisible(), false);
+  assert.deepEqual(editSaves(calls), [[BASE_REVISION, draft], [CHANGED_REVISION, reconciled]]);
+  await editorButton(page, "Check").click();
+  await editorRegion(page).waitFor({ state: "hidden" });
+  await page.locator("#preview-document").getByRole("heading", { name: "Reconciled relay evidence" }).waitFor();
+  assert.equal(receiptChecks, 2);
+  assert.equal(editSaves(calls).length, 2, "Check confirms the receipt without writing again");
+});
+
+test("Workspace keeps the reader usable when an old host refuses Browse and Edit", async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const editor = markdownHost((request) => request.type === "begin_workspace_edit" ? OLD_REQUEST : undefined);
+  const host = {
+    request(request, port, proofs) {
+      if (request.type === "search_document_workspace" && request.browse) return OLD_REQUEST;
+      if (request.type === "list_workspace_shortlist" && request.view_id) return OLD_REQUEST;
+      return editor.request(request, port, proofs);
+    },
+  };
+  const { page, calls } = await shortlistPage(t, context, host, "", { seed: true });
+  await page.getByText(/Browse needs a newer Brauser native host/).waitFor();
+  assert.deepEqual(viewRequestTypes(calls), ["search_document_workspace"]);
+  await page.getByLabel("Saved View").selectOption(FIRST);
+  await page.getByText(/Update the Brauser native host to use View pins/).waitFor();
+  await viewRow(page, NOTE).click();
+  await readFact(page, NOTE);
+  await editButton(page).click();
+  await page.getByText(/Update the Brauser native host to edit Markdown/).waitFor();
+  assert.equal(await markdownSource(page).isVisible(), false);
+  await editorButton(page, "Cancel").click();
+  await editorRegion(page).waitFor({ state: "hidden" });
+  await readFact(page, NOTE);
+  assert.equal(calls.filter(({ request }) => request.type === "begin_workspace_edit").length, 1);
+  assert.deepEqual(editSaves(calls), []);
+});
+
+test("Workspace hides a dirty editor and denies copy after native authorization ends", async (t) => {
+  const browser = await a11yBrowser(t);
+  if (!browser) return;
+  t.after(() => browser.close());
+  const context = await shortlistContext(t, browser);
+  const host = markdownHost((request) => request.type === "check_workspace_edit"
+    ? { type: "workspace_edit_status", state: "unavailable" } : undefined);
+  const { page, calls } = await shortlistPage(t, context, host, FIRST, { seed: true });
+  await openMarkdown(page);
+  const source = markdownSource(page);
+  await source.fill(COMPLETE_SOURCE + "\nA private fixture draft.\n");
+  await editorButton(page, "Copy draft").click();
+  await page.getByText(/Editing permission is unavailable/).waitFor();
+  await source.waitFor({ state: "hidden" });
+  assert.equal(await editorRegion(page).locator("textarea").evaluateAll((fields) => fields.every((field) => field.value === "")), true);
+  assert.equal(await editorButton(page, "Copy draft").isVisible(), false);
+  assert.equal(await editorButton(page, "Save").isVisible(), false);
+  assert.deepEqual(await page.evaluate(() => fixture.copied), []);
+  assert.deepEqual(editSaves(calls), []);
+  await discardMarkdown(page);
 });
