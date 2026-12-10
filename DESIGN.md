@@ -1140,14 +1140,22 @@ Run a one-off search from the Workspace and use **Save as View** to keep it.
 Deleting a View removes its saved search and pins. A retired View link opens Browse with an explanation.
 The tab URL stores a random View ID and does not carry the phrase.
 
-By default, the native host searches UTF-8 Markdown in the picker-approved knowledge base and owned summaries under the picker-approved Brauser home.
-When the knowledge base follows the home, the host searches both kinds of content from that selection.
-When a separate knowledge base becomes unavailable, the summary source remains independent.
-The search matches title, local path, metadata and content.
-It skips dot entries, symlinks, and Brauser's generated summary, artifact, log and queue locations, including legacy paths awaiting migration.
-The host rechecks folder identity and the config revision on each batch and preview request.
-Both sources return results incrementally, including source-availability and skip counts.
-Browse enumerates a bounded library without a phrase. With an active search API, it shows independently authorized summaries and sends no provider request.
+Document Workspace shows captured pages, knowledge-base results and Brauser's saved summaries together in Browse, one-off searches and saved Views.
+The native host searches UTF-8 Markdown in the picker-approved knowledge base and the checked artifact and summary files under the picker-approved Brauser home.
+When the knowledge base follows the home, all three sources use that selection.
+The search matches title, local path, metadata and content. It skips dot entries and symlinks.
+The ordinary knowledge-base scan excludes Brauser's generated artifact, summary, log and queue locations, including legacy locations awaiting migration.
+The capture scan accepts owned Markdown at its generated locator with recorded activity, including activity rolled up into a container.
+An artifact generated solely from a summary still appears through its saved summary.
+Captured pages open in the safe reader with a link to the recorded source.
+A captured page preview carries no edit, Keep or Pin authority.
+The host rechecks selected folder identity, managed child identity and the config revision when returning batches and previews.
+Results arrive incrementally with availability and skip counts. A missing knowledge base leaves the checked home sources available.
+
+Browse enumerates a bounded library without a phrase.
+With an active search API, it checks Brauser-formatted site summaries under the `summaries/` child of an explicitly selected knowledge base alongside the home sources.
+The host verifies each summary's generated name and ownership metadata and checks that the KB directory is distinct from the managed home summary directory.
+These KB site summaries have preview access in Browse. A search phrase still uses the connected API, and Browse sends no provider request.
 **Filter loaded results** matches displayed titles and locations. **Sort** orders the loaded rows within each source group in source order or by title in either direction.
 Both controls act on batches as they arrive and make no source requests. Saved Views retain their sort per Chrome profile.
 The workspace reports the 1,000-result limit and previews up to 128 KiB of a Markdown file of up to 1 MiB.
@@ -1175,7 +1183,7 @@ The host retains the path relative to that folder and returns a connection-scope
 Selecting the match opens the current file through the checked Markdown reader without sending its path or contents back to the API.
 The host checks revisions from the start of the search, selected folder identity, reserved locations, symlinks, and its normal file and preview limits.
 Matches without a readable document keep their excerpts and any validated source links.
-Saved summaries continue to arrive over their own native connection when the search API is slow or unavailable.
+Captured pages and saved summaries continue to arrive over their own native connection when the search API is slow or unavailable.
 **Search settings** opens the connection controls from the Workspace. **Use local folder** restores the local knowledge-base scan.
 
 **Shortlist.** Select **Keep** after a checked local Markdown or saved-summary preview.

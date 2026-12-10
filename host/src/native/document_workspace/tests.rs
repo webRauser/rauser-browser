@@ -62,6 +62,7 @@ fn batch(
             scan_id,
             summaries_only: None,
             browse: None,
+            include_captures: None,
         },
     );
     let Response::DocumentWorkspaceBatch(batch) = response else {
@@ -190,6 +191,7 @@ fn external_search_scope_scans_only_owned_summaries() {
         scan_id: None,
         summaries_only: Some(true),
         browse: None,
+        include_captures: None,
     };
     let Response::DocumentWorkspaceBatch(batch) = workspace.search(&mut config, request.clone())
     else {
@@ -376,7 +378,7 @@ fn rechecks_on_disk_config_after_opening_a_previously_selected_root() {
     let mut config = selected(fixture.path(), None);
     let before = config.revision().to_owned();
     assert!(revision_matches(&config, &before));
-    let _verified = Roots::open_source(&config, Kind::Knowledge).unwrap();
+    let _verified = Roots::open_knowledge(&config).unwrap();
     let mut writer = ConfigStore::for_test(fixture.path().join("config.toml"));
     writer.refresh().unwrap();
     let mut updated = writer.snapshot().clone();
@@ -1261,6 +1263,209 @@ fn browse_lists_checked_documents_without_a_phrase_or_provider_request() {
     ));
 }
 
+fn write_captured_page(home: &Path, id: &str, title: &str, opened: u32) -> PathBuf {
+    let artifact_type = "fixture.page";
+    let name =
+        crate::index::artifact_file(ARTIFACTS_DIR, id, artifact_type, "library.example.test");
+    let path = home.join(name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, format!(
+        "---\ntitle: {}\nurl: {}\nbrauser:\n  kind: artifact\n  artifact_id: {}\n  type: {}\n  opens: {opened}\n---\n\n## Captured timeline\n",
+        yaml_string(title), yaml_string(URL), yaml_string(id), yaml_string(artifact_type),
+    )).unwrap();
+    path
+}
+
+fn captured_workspace_request(query: &str) -> SearchDocumentWorkspaceRequest {
+    SearchDocumentWorkspaceRequest {
+        protocol_version: PROTOCOL_VERSION,
+        request_id: "captured-workspace".into(),
+        query: query.into(),
+        scan_id: None,
+        summaries_only: None,
+        browse: Some(query.is_empty()),
+        include_captures: Some(true),
+    }
+}
+
+fn collect_workspace(
+    workspace: &mut Workspace,
+    config: &mut ConfigStore,
+    mut request: SearchDocumentWorkspaceRequest,
+) -> (String, Vec<DocumentWorkspaceHit>) {
+    let mut hits = Vec::new();
+    for _ in 0..30 {
+        let response = workspace.search(config, request.clone());
+        let Response::DocumentWorkspaceBatch(batch) = response else {
+            panic!("{response:?}");
+        };
+        assert_eq!(batch.captures_unavailable, Some(false));
+        assert!(batch.items.len() <= BATCH_RESULTS);
+        hits.extend(batch.items);
+        if batch.complete {
+            return (batch.scan_id, hits);
+        }
+        request.scan_id = Some(batch.scan_id);
+    }
+    panic!("Workspace fixture did not finish");
+}
+
+#[test]
+fn workspace_browses_captured_pages_and_kb_site_summaries_with_api_connected() {
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path().join("home");
+    let kb = fixture.path().join("kb");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&kb).unwrap();
+    let mut config = selected_at(fixture.path().join("config.toml"), &home, Some(&kb));
+    let captured = write_captured_page(&home, "fixture/captured", "Workspace capture fixture", 1);
+    write_captured_page(
+        &home,
+        "fixture/summary-only",
+        "Summary-only artifact fixture",
+        0,
+    );
+    fs::copy(&captured, captured.with_file_name("copied-artifact.md")).unwrap();
+    let other_site = captured
+        .parent()
+        .unwrap()
+        .with_file_name("misplaced-example-test");
+    fs::create_dir(&other_site).unwrap();
+    fs::copy(&captured, other_site.join(captured.file_name().unwrap())).unwrap();
+    let short_focus = write_captured_page(&home, "fixture/short-focus", "Short focus fixture", 0);
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(short_focus)
+        .unwrap();
+    use std::io::Write as _;
+    writeln!(file, "\n## Timeline\n\n- 2026-12-10 · focused <1 min").unwrap();
+    fs::write(
+        captured.with_file_name("foreign-artifact.md"),
+        "# Foreign artifact fixture",
+    )
+    .unwrap();
+    write_summary(&home, "# Home summary fixture");
+    write_summary(&kb, "# KB site summary fixture");
+    fs::write(kb.join("plain.md"), "# Ordinary KB Markdown").unwrap();
+    fs::write(kb.join("summaries/fake.summary.md"), "# Unchecked summary").unwrap();
+
+    let provider = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    provider.set_nonblocking(true).unwrap();
+    publish_provider(
+        &config,
+        Some(&format!("http://{}/search", provider.local_addr().unwrap())),
+    );
+
+    let mut workspace = Workspace::default();
+    let (scan_id, hits) =
+        collect_workspace(&mut workspace, &mut config, captured_workspace_request(""));
+    assert_eq!(hits.len(), 4, "{hits:?}");
+    assert!(
+        hits.iter()
+            .any(|hit| hit.kind == Kind::Capture && hit.title == "Short focus fixture")
+    );
+    let captured = hits
+        .iter()
+        .find(|hit| hit.title == "Workspace capture fixture")
+        .unwrap();
+    let kb_summary = hits.iter().find(|hit| hit.kind == Kind::Knowledge).unwrap();
+    assert_eq!(captured.title, "Workspace capture fixture");
+    assert!(Path::new(&kb_summary.path).starts_with(SUMMARIES_DIR));
+
+    for (id, text) in [
+        (captured.id, "Captured timeline"),
+        (kb_summary.id, "KB site summary fixture"),
+    ] {
+        let response = workspace.read(
+            &mut config,
+            ReadWorkspaceDocumentRequest {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "read-new-sources".into(),
+                scan_id: scan_id.clone(),
+                id,
+                shortlist_profile_key: Some(PROFILE_A.into()),
+                view_id: Some(VIEW_A.into()),
+            },
+        );
+        assert!(matches!(response,
+            Response::WorkspaceDocument(doc) if doc.body.contains(text)
+            && doc.source_url.as_deref() == Some(URL) && doc.keep_token.is_none()
+            && doc.pin_token.is_none() && doc.editable.is_none()));
+    }
+    assert!(matches!(provider.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+
+    publish_provider(&config, Some("http://127.0.0.1:1/another-search"));
+    assert!(
+        matches!(read(&mut workspace, &mut config, &scan_id, kb_summary.id),
+        Response::Error(error) if error.code == ErrorCode::Conflict)
+    );
+    assert!(matches!(
+        read(&mut workspace, &mut config, &scan_id, captured.id),
+        Response::WorkspaceDocument(_)
+    ));
+
+    let mut phrase = captured_workspace_request("fixture");
+    phrase.summaries_only = Some(true);
+    let (_, hits) = collect_workspace(&mut workspace, &mut config, phrase);
+    assert_eq!(
+        hits.iter().map(|hit| hit.kind).collect::<Vec<_>>(),
+        [Kind::Summary, Kind::Capture, Kind::Capture]
+    );
+
+    publish_provider(&config, None);
+    let (_, hits) = collect_workspace(
+        &mut workspace,
+        &mut config,
+        captured_workspace_request("fixture"),
+    );
+    assert!(hits.iter().any(|hit| hit.kind == Kind::Capture));
+    assert!(
+        hits.iter()
+            .any(|hit| hit.kind == Kind::Knowledge && hit.snippet.contains("KB site summary"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_rechecks_captured_and_kb_summary_children_before_disclosure() {
+    for (kind, directory) in [
+        (Kind::Capture, ARTIFACTS_DIR),
+        (Kind::Knowledge, SUMMARIES_DIR),
+    ] {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path().join("home");
+        let kb = fixture.path().join("kb");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&kb).unwrap();
+        let mut config = selected_at(fixture.path().join("config.toml"), &home, Some(&kb));
+        write_captured_page(&home, "fixture/captured", "Captured fixture", 1);
+        write_summary(&kb, "# KB site summary fixture");
+        publish_provider(&config, Some("http://127.0.0.1:1/search"));
+        let mut workspace = Workspace::default();
+        let (scan_id, hits) =
+            collect_workspace(&mut workspace, &mut config, captured_workspace_request(""));
+        let id = hits.iter().find(|hit| hit.kind == kind).unwrap().id;
+        let current = if kind == Kind::Capture { home } else { kb }.join(directory);
+        let previous = current.with_extension("previous");
+        let response = workspace.read_with(
+            &mut config,
+            ReadWorkspaceDocumentRequest {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "read-replaced-child".into(),
+                scan_id,
+                id,
+                shortlist_profile_key: None,
+                view_id: None,
+            },
+            || {
+                fs::rename(&current, &previous).unwrap();
+                std::os::unix::fs::symlink(&previous, &current).unwrap();
+            },
+        );
+        assert!(matches!(response, Response::Error(error) if error.code == ErrorCode::Conflict));
+    }
+}
+
 #[test]
 fn browse_preserves_its_mode_and_caps_results_across_batches() {
     let home = tempfile::tempdir().unwrap();
@@ -1275,6 +1480,7 @@ fn browse_preserves_its_mode_and_caps_results_across_batches() {
         scan_id,
         summaries_only: None,
         browse: Some(true),
+        include_captures: None,
     };
     let mut workspace = Workspace::default();
     let Response::DocumentWorkspaceBatch(first) = workspace.search(&mut config, request(None))
@@ -1327,6 +1533,7 @@ fn checked_phrase_fences_local_mode_changes_but_legacy_and_summaries_remain_read
         scan_id: None,
         summaries_only: None,
         browse: Some(false),
+        include_captures: None,
     };
     let Response::DocumentWorkspaceBatch(initial) = workspace.search(&mut config, phrase.clone())
     else {
@@ -1398,6 +1605,7 @@ fn checked_scan_and_preview_recheck_named_roots_at_the_disclosure_lock() {
             scan_id: None,
             summaries_only: None,
             browse: Some(false),
+            include_captures: None,
         };
         let response = if replacing_summary {
             let Response::DocumentWorkspaceBatch(batch) =

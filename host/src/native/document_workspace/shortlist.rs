@@ -256,7 +256,7 @@ impl Scope {
             Kind::Summary if storage.summaries_dir.as_deref() == Some(SUMMARIES_DIR) => {
                 (PathBuf::from(&storage.root), config.root_identity()?)
             }
-            Kind::Summary => return None,
+            Kind::Summary | Kind::Capture => return None,
         };
         let excluded = if kind == Kind::Knowledge {
             let (whole, excluded) = knowledge_exclusions(config);
@@ -311,10 +311,12 @@ impl Scope {
             return None;
         }
         let root = match kind {
+            Kind::Capture => return None,
             Kind::Knowledge => selected,
             Kind::Summary => open_child(&selected, SUMMARIES_DIR).ok()?,
         };
         let (source_observed, source_instance) = match kind {
+            Kind::Capture => return None,
             Kind::Knowledge => (selected_observed, selected_instance),
             Kind::Summary => {
                 let handle = root.try_clone().ok()?.into_std_file();
@@ -391,6 +393,7 @@ impl Scope {
             return None;
         }
         match kind {
+            Kind::Capture => None,
             Kind::Knowledge => Some(selected),
             Kind::Summary => {
                 let root = open_child(&selected, SUMMARIES_DIR).ok()?;
@@ -419,6 +422,7 @@ impl Authority {
         let mut needs_summaries = false;
         for kind in kinds {
             match kind {
+                Kind::Capture => (),
                 Kind::Knowledge => needs_knowledge = true,
                 Kind::Summary => needs_summaries = true,
             }
@@ -442,6 +446,7 @@ impl Authority {
 
     fn scope(&self, kind: Kind) -> Option<&Scope> {
         match kind {
+            Kind::Capture => None,
             Kind::Knowledge => self.knowledge.as_ref(),
             Kind::Summary => self.summaries.as_ref(),
         }
@@ -557,6 +562,7 @@ fn valid_locator(kind: Kind, parts: &[String]) -> bool {
     }
     let name = parts.last().expect("nonempty locator");
     match kind {
+        Kind::Capture => false,
         Kind::Summary => name.ends_with(".summary.md"),
         Kind::Knowledge => Path::new(name)
             .extension()
@@ -1245,6 +1251,7 @@ impl Workspace {
                         let root = match row.reference.kind {
                             Kind::Knowledge => knowledge.as_ref(),
                             Kind::Summary => summaries.as_ref(),
+                            Kind::Capture => None,
                         };
                         row.entry(recheck_ready(resolved, root, &row.reference), kind)
                     })

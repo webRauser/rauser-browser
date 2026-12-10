@@ -1300,6 +1300,7 @@ mod apfs {
                         scan_id: None,
                         summaries_only: None,
                         browse: Some(false),
+                        include_captures: None,
                     },
                 ) else {
                     panic!("expected search batch")
