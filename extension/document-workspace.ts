@@ -101,6 +101,7 @@ interface Library {
   view: DocumentView | undefined;
   filter: string;
   sort: DocumentViewSort;
+  rescanOnReturn: boolean;
 }
 
 type MatchSource =
@@ -958,34 +959,57 @@ function syncSavedReader(): void {
   editStatus.textContent = savedReader.message + (outsideResults ? " The document is outside the loaded results." : "");
 }
 
+function selectedResultKey(): Selection | null {
+  if (!selectedResult) return null;
+  if ("source" in selectedResult) {
+    const key = matchKey(selectedResult);
+    return key ? { type: "match", key } : null;
+  }
+  const { document_key: key, id } = selectedResult.entry;
+  return key ? { type: "pin", key, id } : null;
+}
+
 function showSavedDocument(reply: WorkspaceEditSaved, selection: WorkspaceEditorSelection): void {
   if (!library || !libraryCurrent()) return;
+  const origin = library;
+  const scanGeneration = searchGeneration;
   const message = reply.outcome === "unchanged" ? "No changes to save."
     : reply.pins_updated === false ? "Saved. Some View pins still refer to the earlier revision." : "Saved.";
   if (reply.outcome === "saved") {
     pinChanges?.postMessage(null);
     shortlistChanges?.postMessage(null);
   }
-  if (reply.body === undefined || !reply.title) {
-    refreshWorkspace(reply.document_key);
-    setViewNotice(message);
-    return;
-  }
   const source = rows.get(selection.id)?.source;
-  const location = source?.type === "local" && source.scanId === selection.scanId
+  const documentLocation = source?.type === "local" && source.scanId === selection.scanId
     ? checkedLocation(source.hit.kind, source.hit.path) : sourceName("knowledge");
-  const memory = rememberLibrary();
-  memory.selection = null;
+  const savedSelection: Selection | null = reply.document_key ? { type: "match", key: reply.document_key } : null;
   clearPreview(SELECT_DOCUMENT);
-  const verified = { key: reply.document_key, message };
-  savedReader = verified;
-  displayContext(reply.title, location);
-  showDocument(reply.body, null, reply.truncated === true);
-  workspace.setAttribute("data-reader-open", "");
-  backToResults.hidden = false;
-  editStatus.textContent = message;
+  if (reply.body !== undefined && reply.title) {
+    savedReader = { key: reply.document_key, message };
+    displayContext(reply.title, documentLocation);
+    showDocument(reply.body, null, reply.truncated === true);
+    workspace.setAttribute("data-reader-open", "");
+    backToResults.hidden = false;
+    editStatus.textContent = message;
+  } else {
+    checkedSelection = savedSelection;
+    setViewNotice(message);
+  }
+  const savedRead = readGeneration;
+  // The editor runs the requested navigation synchronously after handing back Save.
   queueMicrotask(() => {
-    if (library && libraryCurrent() && savedReader === verified) void search(library.query, memory);
+    if (closed || library !== origin || searchGeneration !== scanGeneration) return;
+    if (showingShortlist && location.hash === SHORTLIST_HASH) {
+      origin.rescanOnReturn = true;
+      if (parkedMemory) parkedMemory.selection = savedSelection;
+      return;
+    }
+    if (!libraryCurrent()) return;
+    const memory = rememberLibrary();
+    // A newly selected row may still be awaiting its preview on the old scan.
+    // Restore it only when its checked key is found again in the fresh results.
+    memory.selection = readGeneration === savedRead && savedReader ? null : memory.selection ?? selectedResultKey();
+    void search(origin.query, memory);
   });
 }
 
@@ -1042,7 +1066,7 @@ function renderResults(): void {
 }
 
 function selectionRow(selection: Selection): MatchRow | ReferenceRow | undefined {
-  if (selection.type === "match") return loadedMatch(selection.key);
+  if (selection.type === "match") return loadedMatch(selection.key) ?? pinnedKeys.get(selection.key);
   const row = pinRows.get(selection.id);
   return row?.entry.state === "ready" && row.entry.document_key === selection.key ? row : undefined;
 }
@@ -1094,7 +1118,8 @@ function restoreLibraryMemory(): void {
       memory.selection = null;
       if ("source" in target) void preview(target, false);
       else void openPinnedResult(target, false);
-    } else if (memory.selection.type === "pin" ? !pinsChecking && pageFocused() : !localPending) {
+    } else if (!pinsChecking && (!library?.view || pageFocused()) &&
+        (memory.selection.type === "pin" || !localPending)) {
       memory.selection = null;
       previewStatus.textContent = "The previously selected document is unavailable. Select a document to read it.";
     }
@@ -1146,7 +1171,7 @@ async function previewProvider(row: MatchRow, source: Extract<MatchSource, { typ
 
 function searchCurrent(generation: number): boolean {
   // A parked library can finish its own batches, with the Shortlist reader isolated.
-  return generation === searchGeneration && !closed && library !== null &&
+  return generation === searchGeneration && !closed && library !== null && !library.rescanOnReturn &&
     (location.hash === libraryHash() || (showingShortlist && location.hash === SHORTLIST_HASH));
 }
 
@@ -1220,11 +1245,22 @@ function resetMatches(keepSavedReader = false): void {
   rows.clear();
   providerRows.length = 0;
   localPending = providerPending = searchFailed = sourceUnavailable = false;
-  if (!showingShortlist && !keepSavedReader) clearPreview(SELECT_DOCUMENT);
+  if (showingShortlist) return;
+  if (!keepSavedReader) {
+    clearPreview(SELECT_DOCUMENT);
+  } else {
+    // The verified body can outlive a scan, but its edit proof cannot.
+    readGeneration++;
+    discardProofs();
+    editContext = editCheck = null;
+    if (document.activeElement === edit) heading.focus({ preventScroll: true });
+    edit.hidden = true;
+  }
 }
 
 async function search(query: string, memory: LibraryMemory | null = null): Promise<void> {
   const generation = ++searchGeneration;
+  if (library) library.rescanOnReturn = false;
   resetMatches(savedReader !== null && memory !== null && memory.selection === null);
   pendingMemory = memory;
   const browsing = !query;
@@ -1344,6 +1380,12 @@ function applyLibraryRoute(): void {
     library.view = view;
     library.sort = sort;
     syncLibraryControls();
+    if (library.rescanOnReturn) {
+      const memory = parkedMemory;
+      parkedMemory = null;
+      void search(query, memory);
+      return;
+    }
     if (parkedMemory) {
       pendingMemory = parkedMemory;
       parkedMemory = null;
@@ -1355,7 +1397,7 @@ function applyLibraryRoute(): void {
   }
   parkedMemory = blurredPinSelection = null;
   resetPins();
-  library = { view, query, sort, filter: "" };
+  library = { view, query, sort, filter: "", rescanOnReturn: false };
   searchInput.value = query;
   filterInput.value = "";
   syncLibraryControls();
@@ -1408,11 +1450,9 @@ function submitWorkspaceSearch(phrase: string): void {
   else applyRoute();
 }
 
-// A successful editor Save can supply the new checked revision for the rescan.
-function refreshWorkspace(documentKey?: string): void {
+function refreshWorkspace(): void {
   if (!library || !libraryCurrent()) return;
   const memory = rememberLibrary();
-  if (documentKey) memory.selection = { type: "match", key: documentKey };
   if (viewsDirty) void loadViews();
   void search(library.query, memory);
 }
