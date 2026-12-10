@@ -552,6 +552,8 @@ fn assert_redacted(
     assert_eq!(doc.entry.state, state);
     assert_eq!(doc.entry.title, None);
     assert_eq!(doc.entry.kind, None);
+    assert_eq!(doc.entry.document_key, None);
+    assert_eq!(doc.entry.location, None);
     assert_eq!(doc.body, None);
     assert_eq!(doc.source_url, None);
     assert!(!doc.truncated);
@@ -1179,4 +1181,521 @@ fn shortlist_refuses_symlink_aliases_inside_the_root() {
     fs::rename(root.join("drafts/plan.md"), root.join("same-object.md")).unwrap();
     symlink("../same-object.md", root.join("drafts/plan.md")).unwrap();
     assert_redacted(reopen(&mut config, PROFILE_A, &id), Unavailable);
+}
+
+#[test]
+fn browse_lists_checked_documents_without_a_phrase_or_provider_request() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let home = root.join("home");
+    let kb = root.join("kb");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&kb).unwrap();
+    let mut config = selected_at(root.join("config.toml"), &home, Some(&kb));
+    fs::write(kb.join("brief.MARKDOWN"), "# Local fixture").unwrap();
+    fs::write(kb.join(".hidden.md"), "# Hidden fixture").unwrap();
+    fs::write(kb.join("invalid.md"), [0xff]).unwrap();
+    write_summary(&home, "# Summary fixture");
+
+    let mut workspace = Workspace::default();
+    let browse = |workspace: &mut Workspace, config: &mut ConfigStore| {
+        let response = native(
+            workspace,
+            config,
+            serde_json::json!({
+                "type": "search_document_workspace",
+                "query": "",
+                "browse": true,
+                "scan_id": null,
+            }),
+        );
+        let Response::DocumentWorkspaceBatch(batch) = response else {
+            panic!("{response:?}");
+        };
+        batch
+    };
+    let first = browse(&mut workspace, &mut config);
+    assert_eq!(first.items.len(), 2);
+    let note = first
+        .items
+        .iter()
+        .find(|hit| hit.kind == Kind::Knowledge)
+        .unwrap();
+    assert_eq!(note.path, "brief.MARKDOWN");
+    assert!(note.document_key.is_some());
+    assert!(first.items.iter().all(|hit| hit.snippet.is_empty()));
+    let legacy = batch(&mut Workspace::default(), &mut config, "fixture", None);
+    assert_eq!(legacy.items.len(), 2);
+    assert!(legacy.items.iter().all(|hit| hit.document_key.is_none()));
+
+    let provider = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    provider.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}/search", provider.local_addr().unwrap());
+    publish_provider(&config, Some(&endpoint));
+    assert!(matches!(
+        read(&mut workspace, &mut config, &first.scan_id, note.id),
+        Response::Error(error) if error.code == ErrorCode::Conflict
+    ));
+    let api = browse(&mut workspace, &mut config);
+    assert_eq!(api.items.len(), 1);
+    assert_eq!(api.items[0].kind, Kind::Summary);
+    assert!(matches!(provider.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+
+    fs::write(root.join("knowledge-search.json"), "malformed").unwrap();
+    let unreadable = browse(&mut workspace, &mut config);
+    assert_eq!(unreadable.items.len(), 1);
+    assert_eq!(unreadable.items[0].kind, Kind::Summary);
+    assert_eq!(api.items[0].document_key, unreadable.items[0].document_key);
+    assert!(matches!(
+        native(
+            &mut workspace,
+            &mut config,
+            serde_json::json!({
+                "type": "search_document_workspace",
+                "query": "fixture",
+                "browse": true,
+                "scan_id": null,
+            }),
+        ),
+        Response::Error(error) if error.code == ErrorCode::InvalidRequest
+    ));
+}
+
+#[test]
+fn browse_preserves_its_mode_and_caps_results_across_batches() {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = selected(home.path(), None);
+    for n in 0..=RESULT_LIMIT {
+        fs::write(home.path().join(format!("fixture-{n}.md")), "# Fixture").unwrap();
+    }
+    let request = |scan_id: Option<String>| SearchDocumentWorkspaceRequest {
+        protocol_version: PROTOCOL_VERSION,
+        request_id: "browse-fixture".into(),
+        query: String::new(),
+        scan_id,
+        summaries_only: None,
+        browse: Some(true),
+    };
+    let mut workspace = Workspace::default();
+    let Response::DocumentWorkspaceBatch(first) = workspace.search(&mut config, request(None))
+    else {
+        panic!("expected initial Browse batch");
+    };
+    assert!(!first.complete);
+    let continuation = request(Some(first.scan_id.clone()));
+    assert!(matches!(
+        workspace.search(&mut config, SearchDocumentWorkspaceRequest {
+            query: "fixture".into(),
+            browse: Some(false),
+            ..continuation.clone()
+        }),
+        Response::Error(error) if error.code == ErrorCode::Conflict
+    ));
+
+    let mut loaded = first.items.len();
+    for _ in 0..RESULT_LIMIT {
+        let Response::DocumentWorkspaceBatch(batch) =
+            workspace.search(&mut config, continuation.clone())
+        else {
+            panic!("expected Browse continuation");
+        };
+        assert!(batch.items.len() <= BATCH_RESULTS);
+        loaded += batch.items.len();
+        if batch.complete {
+            assert!(batch.limited);
+            assert_eq!(loaded, RESULT_LIMIT);
+            return;
+        }
+    }
+    panic!("Browse did not reach its result cap");
+}
+
+const VIEW_A: &str = "00000000-0000-4000-8000-000000000001";
+const VIEW_B: &str = "00000000-0000-4000-8000-000000000002";
+
+fn view_preview(
+    workspace: &mut Workspace,
+    config: &mut ConfigStore,
+    profile: &str,
+    view: &str,
+) -> (WorkspaceDocument, String) {
+    let response = native(
+        workspace,
+        config,
+        serde_json::json!({
+            "type": "search_document_workspace",
+            "query": "fixture",
+            "browse": false,
+            "scan_id": null,
+        }),
+    );
+    let Response::DocumentWorkspaceBatch(batch) = response else {
+        panic!("{response:?}");
+    };
+    let hit = batch
+        .items
+        .iter()
+        .find(|hit| hit.path == "decision.md")
+        .unwrap();
+    let response = native(
+        workspace,
+        config,
+        serde_json::json!({
+            "type": "read_workspace_document",
+            "scan_id": batch.scan_id,
+            "id": hit.id,
+            "shortlist_profile_key": profile,
+            "view_id": view,
+        }),
+    );
+    let Response::WorkspaceDocument(doc) = response else {
+        panic!("{response:?}");
+    };
+    (doc, hit.document_key.clone().unwrap())
+}
+
+fn pin(
+    workspace: &mut Workspace,
+    config: &mut ConfigStore,
+    profile: &str,
+    view: &str,
+    token: &str,
+) -> Response {
+    native(
+        workspace,
+        config,
+        serde_json::json!({
+            "type": "keep_workspace_document", "profile_key": profile,
+            "view_id": view, "keep_token": token,
+        }),
+    )
+}
+
+fn view_pins(
+    config: &mut ConfigStore,
+    profile: &str,
+    view: &str,
+) -> Vec<brauser_protocol::WorkspaceShortlistEntry> {
+    let response = native(
+        &mut Workspace::default(),
+        config,
+        serde_json::json!({
+            "type": "list_workspace_shortlist", "profile_key": profile, "view_id": view,
+        }),
+    );
+    let Response::WorkspaceShortlist(list) = response else {
+        panic!("{response:?}");
+    };
+    list.items
+}
+
+fn reopen_pin(
+    config: &mut ConfigStore,
+    profile: &str,
+    view: &str,
+    id: &str,
+) -> brauser_protocol::WorkspaceShortlistDocument {
+    let response = native(
+        &mut Workspace::default(),
+        config,
+        serde_json::json!({
+            "type": "open_workspace_shortlist_item", "profile_key": profile,
+            "view_id": view, "id": id,
+        }),
+    );
+    let Response::WorkspaceShortlistDocument(doc) = response else {
+        panic!("{response:?}");
+    };
+    doc
+}
+
+#[test]
+fn view_pins_survive_restart_and_isolate_proofs_profiles_and_shortlist() {
+    use brauser_protocol::WorkspaceShortlistState::{Ready, Unavailable};
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let mut config = selected(root, None);
+    fs::write(root.join("decision.md"), "# Fixture decision").unwrap();
+    let mut workspace = Workspace::default();
+    let (doc, key) = view_preview(&mut workspace, &mut config, PROFILE_A, VIEW_A);
+    let keep_token = doc.keep_token.unwrap();
+    let pin_token = doc.pin_token.unwrap();
+    assert_ne!(keep_token, pin_token);
+    assert!(matches!(
+        keep(&mut workspace, &mut config, PROFILE_A, &pin_token),
+        Response::Error(error) if error.code == ErrorCode::Conflict
+    ));
+    for (profile, view, token) in [
+        (PROFILE_A, VIEW_A, &keep_token),
+        (PROFILE_A, VIEW_B, &pin_token),
+        (PROFILE_B, VIEW_A, &pin_token),
+    ] {
+        assert!(matches!(
+            pin(&mut workspace, &mut config, profile, view, token),
+            Response::Error(error) if error.code == ErrorCode::Conflict
+        ));
+    }
+    assert!(matches!(
+        pin(&mut Workspace::default(), &mut config, PROFILE_A, VIEW_A, &pin_token),
+        Response::Error(error) if error.code == ErrorCode::Conflict
+    ));
+
+    let kept_id = kept(keep(&mut workspace, &mut config, PROFILE_A, &keep_token));
+    let legacy = fs::read(root.join("workspace-shortlist.json")).unwrap();
+    let id = kept(pin(
+        &mut workspace,
+        &mut config,
+        PROFILE_A,
+        VIEW_A,
+        &pin_token,
+    ));
+    assert_eq!(
+        kept(pin(
+            &mut workspace,
+            &mut config,
+            PROFILE_A,
+            VIEW_A,
+            &pin_token
+        )),
+        id
+    );
+    let (second, _) = view_preview(&mut workspace, &mut config, PROFILE_A, VIEW_A);
+    assert_eq!(
+        kept(pin(
+            &mut workspace,
+            &mut config,
+            PROFILE_A,
+            VIEW_A,
+            &second.pin_token.unwrap()
+        )),
+        id
+    );
+    let (other, _) = view_preview(&mut workspace, &mut config, PROFILE_A, VIEW_B);
+    let other_id = kept(pin(
+        &mut workspace,
+        &mut config,
+        PROFILE_A,
+        VIEW_B,
+        &other.pin_token.unwrap(),
+    ));
+    assert_ne!(id, other_id);
+    drop(workspace);
+
+    let mut restarted = ConfigStore::load_from(root.join("config.toml"));
+    let rows = view_pins(&mut restarted, PROFILE_A, VIEW_A);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, id);
+    assert_eq!(rows[0].document_key.as_deref(), Some(key.as_str()));
+    assert_eq!(rows[0].location.as_deref(), Some("decision.md"));
+    assert!(view_pins(&mut restarted, PROFILE_B, VIEW_A).is_empty());
+    assert_redacted(
+        reopen_pin(&mut restarted, PROFILE_A, VIEW_B, &id),
+        Unavailable,
+    );
+    assert_eq!(
+        reopen_pin(&mut restarted, PROFILE_A, VIEW_A, &id)
+            .entry
+            .state,
+        Ready
+    );
+    let global = list(&mut restarted, PROFILE_A);
+    assert_eq!(global[0].id, kept_id);
+    assert_eq!(global[0].document_key, None);
+    assert_eq!(global[0].location, None);
+
+    let clear = brauser_protocol::ClearWorkspaceViewPinsRequest {
+        protocol_version: PROTOCOL_VERSION,
+        request_id: "clear-fixture".into(),
+        profile_key: PROFILE_A.into(),
+        view_id: VIEW_A.into(),
+    };
+    assert!(matches!(
+        Workspace::clear_view_pins(&restarted, clear),
+        Response::WorkspaceViewPinsCleared(cleared) if cleared.view_id == VIEW_A
+    ));
+    assert!(view_pins(&mut restarted, PROFILE_A, VIEW_A).is_empty());
+    assert_eq!(view_pins(&mut restarted, PROFILE_A, VIEW_B)[0].id, other_id);
+    assert_eq!(
+        fs::read(root.join("workspace-shortlist.json")).unwrap(),
+        legacy
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("decision.md")).unwrap(),
+        "# Fixture decision"
+    );
+}
+
+fn checked_pin_revision(config: &ConfigStore, name: &str) -> shortlist::PinRevision {
+    let (root, _) = Roots::open_knowledge(config).unwrap();
+    let path = PathBuf::from(name);
+    let read = read_checked(&root, &path).unwrap();
+    let location = Location {
+        kind: Kind::Knowledge,
+        path,
+        digest: digest(&read.bytes),
+        instance: read.evidence.instance,
+    };
+    shortlist::pin_revision_for_edit(config, &location, &read).unwrap()
+}
+
+#[test]
+fn verified_workspace_edit_advances_only_exact_pins_in_the_active_profile() {
+    use brauser_protocol::WorkspaceShortlistState::{Changed, Ready};
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let mut config = selected(root, None);
+    let note = root.join("decision.md");
+    fs::write(&note, "# Initial fixture").unwrap();
+    let mut workspace = Workspace::default();
+    let pin_in = |workspace: &mut Workspace, config: &mut ConfigStore, profile, view| {
+        let (doc, _) = view_preview(workspace, config, profile, view);
+        kept(pin(
+            workspace,
+            config,
+            profile,
+            view,
+            &doc.pin_token.unwrap(),
+        ))
+    };
+    let first = pin_in(&mut workspace, &mut config, PROFILE_A, VIEW_A);
+    let (doc, _) = view_preview(&mut workspace, &mut config, PROFILE_A, VIEW_A);
+    let short_id = kept(keep(
+        &mut workspace,
+        &mut config,
+        PROFILE_A,
+        &doc.keep_token.unwrap(),
+    ));
+    let legacy = fs::read(root.join("workspace-shortlist.json")).unwrap();
+    let second = pin_in(&mut workspace, &mut config, PROFILE_A, VIEW_B);
+    let other = pin_in(&mut workspace, &mut config, PROFILE_B, VIEW_A);
+
+    // Prior evidence can be captured during editor publication without locking again.
+    let lock = config.lock_for_read().unwrap();
+    let prior = checked_pin_revision(&config, "decision.md");
+    drop(lock);
+    fs::rename(&note, root.join("displaced.md")).unwrap();
+    fs::write(&note, "# Confirmed fixture").unwrap();
+    let outdated = checked_pin_revision(&config, "decision.md");
+    fs::write(&note, "# Revised fixture").unwrap();
+    assert!(!shortlist::advance_pins_after_edit(
+        &mut config,
+        PROFILE_A,
+        &prior,
+        &outdated
+    ));
+    assert_redacted(reopen_pin(&mut config, PROFILE_A, VIEW_A, &first), Changed);
+
+    let wrong_slot = checked_pin_revision(&config, "displaced.md");
+    assert!(!shortlist::advance_pins_after_edit(
+        &mut config,
+        PROFILE_A,
+        &prior,
+        &wrong_slot
+    ));
+    let next = checked_pin_revision(&config, "decision.md");
+    assert!(shortlist::advance_pins_after_edit(
+        &mut config,
+        PROFILE_A,
+        &prior,
+        &next
+    ));
+    assert!(!shortlist::advance_pins_after_edit(
+        &mut config,
+        PROFILE_A,
+        &prior,
+        &next
+    ));
+    let (_, key) = view_preview(&mut workspace, &mut config, PROFILE_A, VIEW_A);
+    for (view, id) in [(VIEW_A, first), (VIEW_B, second)] {
+        let doc = reopen_pin(&mut config, PROFILE_A, view, &id);
+        assert_eq!(doc.entry.state, Ready);
+        assert_eq!(doc.entry.document_key.as_deref(), Some(key.as_str()));
+        assert_eq!(doc.body.as_deref(), Some("# Revised fixture"));
+    }
+    assert_redacted(reopen_pin(&mut config, PROFILE_B, VIEW_A, &other), Changed);
+    assert_redacted(reopen(&mut config, PROFILE_A, &short_id), Changed);
+    assert_eq!(
+        fs::read(root.join("workspace-shortlist.json")).unwrap(),
+        legacy
+    );
+}
+
+#[test]
+fn view_pin_replacement_and_revoked_knowledge_root_withhold_details() {
+    use brauser_protocol::WorkspaceShortlistState::{Changed, Unavailable};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let kb = root.join("kb");
+    let other = root.join("other");
+    fs::create_dir(&kb).unwrap();
+    fs::create_dir(&other).unwrap();
+    let file = kb.join("decision.md");
+    let markdown = "# Replacement fixture";
+    fs::write(&file, markdown).unwrap();
+    let mut config = selected_at(root.join("config.toml"), root, Some(&kb));
+    let mut workspace = Workspace::default();
+    let (doc, key) = view_preview(&mut workspace, &mut config, PROFILE_A, VIEW_A);
+    let id = kept(pin(
+        &mut workspace,
+        &mut config,
+        PROFILE_A,
+        VIEW_A,
+        &doc.pin_token.unwrap(),
+    ));
+    let (pending, _) = view_preview(&mut workspace, &mut config, PROFILE_A, VIEW_A);
+    fs::rename(&file, kb.join("original.md")).unwrap();
+    fs::write(&file, markdown).unwrap();
+
+    assert!(matches!(
+        pin(&mut workspace, &mut config, PROFILE_A, VIEW_A, &pending.pin_token.unwrap()),
+        Response::Error(error) if error.code == ErrorCode::Conflict
+    ));
+    assert_redacted(reopen_pin(&mut config, PROFILE_A, VIEW_A, &id), Changed);
+    let (fresh, new_key) = view_preview(&mut workspace, &mut config, PROFILE_A, VIEW_A);
+    assert_ne!(key, new_key);
+    let replacement = kept(pin(
+        &mut workspace,
+        &mut config,
+        PROFILE_A,
+        VIEW_A,
+        &fresh.pin_token.unwrap(),
+    ));
+    assert_ne!(id, replacement);
+    assert_redacted(reopen_pin(&mut config, PROFILE_A, VIEW_A, &id), Unavailable);
+
+    let mut next = config.snapshot().clone();
+    next.storage.as_mut().unwrap().knowledge_base_dir = Some(other.to_str().unwrap().into());
+    let grant = selected_root_identity(&other).unwrap();
+    let revision = config.revision().to_owned();
+    assert!(
+        config
+            .update_with_grants(next, &revision, None, Some(&grant), None)
+            .unwrap()
+            .is_some()
+    );
+    assert_redacted(
+        reopen_pin(&mut config, PROFILE_A, VIEW_A, &replacement),
+        Unavailable,
+    );
+    let rows = view_pins(&mut config, PROFILE_A, VIEW_A);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, Unavailable);
+    assert!(rows[0].title.is_none() && rows[0].kind.is_none());
+    assert!(rows[0].document_key.is_none() && rows[0].location.is_none());
+    assert!(matches!(
+        native(
+            &mut workspace,
+            &mut config,
+            serde_json::json!({
+                "type": "remove_workspace_shortlist_item",
+                "profile_key": PROFILE_A, "view_id": VIEW_A, "id": replacement,
+            }),
+        ),
+        Response::WorkspaceShortlistRemoved(_)
+    ));
+    assert!(view_pins(&mut config, PROFILE_A, VIEW_A).is_empty());
+    assert_eq!(fs::read_to_string(file).unwrap(), markdown);
 }
