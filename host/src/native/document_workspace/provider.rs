@@ -123,6 +123,8 @@ impl Scan {
             source_url: None,
             truncated,
             keep_token: None,
+            pin_token: None,
+            editable: None,
         })
     }
 

@@ -1678,6 +1678,11 @@
         { "$ref": "#/$defs/ListWorkspaceShortlistRequest" },
         { "$ref": "#/$defs/OpenWorkspaceShortlistItemRequest" },
         { "$ref": "#/$defs/RemoveWorkspaceShortlistItemRequest" },
+        { "$ref": "#/$defs/ClearWorkspaceViewPinsRequest" },
+        { "$ref": "#/$defs/BeginWorkspaceEditRequest" },
+        { "$ref": "#/$defs/SaveWorkspaceEditRequest" },
+        { "$ref": "#/$defs/CheckWorkspaceEditRequest" },
+        { "$ref": "#/$defs/CancelWorkspaceEditRequest" },
         { "$ref": "#/$defs/GetKnowledgeSearchRequest" },
         { "$ref": "#/$defs/SetKnowledgeSearchRequest" },
         { "$ref": "#/$defs/SearchKnowledgeBaseRequest" },
@@ -1791,6 +1796,11 @@
         { "$ref": "#/$defs/WorkspaceShortlist" },
         { "$ref": "#/$defs/WorkspaceShortlistDocument" },
         { "$ref": "#/$defs/WorkspaceShortlistRemoved" },
+        { "$ref": "#/$defs/WorkspaceViewPinsCleared" },
+        { "$ref": "#/$defs/WorkspaceEditOpened" },
+        { "$ref": "#/$defs/WorkspaceEditSaved" },
+        { "$ref": "#/$defs/WorkspaceEditStatus" },
+        { "$ref": "#/$defs/WorkspaceEditCanceled" },
         { "$ref": "#/$defs/OutboundLinksStaged" },
         { "$ref": "#/$defs/OutboundLinksDrained" },
         { "$ref": "#/$defs/OutboundLinksRecorded" },
@@ -4659,7 +4669,7 @@
         },
         "query": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
           "maxLength": 256
         },
         "scan_id": {
@@ -4674,7 +4684,13 @@
             }
           ]
         },
-        "summaries_only": { "type": "boolean", "description": "Skip the local knowledge base for a View using the external search connection." }
+        "summaries_only": {
+          "type": "boolean",
+          "description": "Skip the local knowledge base for a View using the external search connection."
+        },
+        "browse": {
+          "type": "boolean"
+        }
       }
     },
     "DocumentWorkspaceBatch": {
@@ -4776,6 +4792,11 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 200
+        },
+        "document_key": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
         }
       }
     },
@@ -4820,7 +4841,17 @@
           "minimum": 0,
           "maximum": 999
         },
-        "shortlist_profile_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"}
+        "shortlist_profile_key": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "view_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
       }
     },
     "WorkspaceDocument": {
@@ -4868,58 +4899,185 @@
         "truncated": {
           "type": "boolean"
         },
-        "keep_token": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+        "keep_token": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "pin_token": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "editable": {
+          "type": "boolean"
+        }
       }
     },
     "KeepWorkspaceDocumentRequest": {
       "type": "object",
       "additionalProperties": false,
       "description": "Keep a checked preview on its native connection.",
-      "required": ["type","protocol_version","request_id","profile_key","keep_token"],
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "profile_key",
+        "keep_token"
+      ],
       "properties": {
-        "type": {"const":"keep_workspace_document"},
-        "protocol_version": {"type":"integer","const":8},
-        "request_id": {"type":"string","minLength":1,"maxLength":128},
-        "profile_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
-        "keep_token": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+        "type": {
+          "const": "keep_workspace_document"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "profile_key": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "keep_token": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "view_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
       }
     },
     "ListWorkspaceShortlistRequest": {
       "type": "object",
       "additionalProperties": false,
       "description": "List the selected browser profile's checked references.",
-      "required": ["type","protocol_version","request_id","profile_key"],
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "profile_key"
+      ],
       "properties": {
-        "type": {"const":"list_workspace_shortlist"},
-        "protocol_version": {"type":"integer","const":8},
-        "request_id": {"type":"string","minLength":1,"maxLength":128},
-        "profile_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"}
+        "type": {
+          "const": "list_workspace_shortlist"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "profile_key": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "view_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
       }
     },
     "OpenWorkspaceShortlistItemRequest": {
       "type": "object",
       "additionalProperties": false,
       "description": "Open a saved reference after rechecking its authority and identity.",
-      "required": ["type","protocol_version","request_id","profile_key","id"],
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "profile_key",
+        "id"
+      ],
       "properties": {
-        "type": {"const":"open_workspace_shortlist_item"},
-        "protocol_version": {"type":"integer","const":8},
-        "request_id": {"type":"string","minLength":1,"maxLength":128},
-        "profile_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
-        "id": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+        "type": {
+          "const": "open_workspace_shortlist_item"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "profile_key": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "view_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
       }
     },
     "RemoveWorkspaceShortlistItemRequest": {
       "type": "object",
       "additionalProperties": false,
       "description": "Remove one saved reference by its immutable ID.",
-      "required": ["type","protocol_version","request_id","profile_key","id"],
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "profile_key",
+        "id"
+      ],
       "properties": {
-        "type": {"const":"remove_workspace_shortlist_item"},
-        "protocol_version": {"type":"integer","const":8},
-        "request_id": {"type":"string","minLength":1,"maxLength":128},
-        "profile_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
-        "id": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+        "type": {
+          "const": "remove_workspace_shortlist_item"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "profile_key": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "view_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
       }
     },
     "WorkspaceDocumentKept": {
@@ -4973,16 +5131,429 @@
         "id": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
       }
     },
+    "ClearWorkspaceViewPinsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "profile_key",
+        "view_id"
+      ],
+      "properties": {
+        "type": {
+          "const": "clear_workspace_view_pins"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "profile_key": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "view_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
+      }
+    },
+    "WorkspaceViewPinsCleared": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "view_id"
+      ],
+      "properties": {
+        "type": {
+          "const": "workspace_view_pins_cleared"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "view_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
+      }
+    },
+    "BeginWorkspaceEditRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Request a complete source read and native permission to edit one checked local result.",
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "scan_id",
+        "id",
+        "profile_key"
+      ],
+      "properties": {
+        "type": {
+          "const": "begin_workspace_edit"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "scan_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999
+        },
+        "profile_key": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        }
+      }
+    },
+    "WorkspaceEditOpened": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "edit_token",
+        "revision",
+        "text"
+      ],
+      "properties": {
+        "type": {
+          "const": "workspace_edit_opened"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "edit_token": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 262144
+        }
+      }
+    },
+    "SaveWorkspaceEditRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Explicitly save the checked Markdown source on the issuing native connection.",
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "edit_token",
+        "expected_revision",
+        "text"
+      ],
+      "properties": {
+        "type": {
+          "const": "save_workspace_edit"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "edit_token": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 262144
+        }
+      }
+    },
+    "WorkspaceEditOutcome": {
+      "type": "string",
+      "enum": [
+        "saved",
+        "unchanged",
+        "recovery_required"
+      ]
+    },
+    "WorkspaceEditSaved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "outcome",
+        "revision"
+      ],
+      "properties": {
+        "type": {
+          "const": "workspace_edit_saved"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "outcome": {
+          "$ref": "#/$defs/WorkspaceEditOutcome"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "body": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 131072
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "document_key": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "pins_updated": {
+          "type": "boolean"
+        },
+        "recovery_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      }
+    },
+    "CheckWorkspaceEditRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "edit_token"
+      ],
+      "properties": {
+        "type": {
+          "const": "check_workspace_edit"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "edit_token": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
+      }
+    },
+    "WorkspaceEditState": {
+      "type": "string",
+      "enum": [
+        "current",
+        "changed",
+        "unavailable",
+        "saved",
+        "recovery_required"
+      ]
+    },
+    "WorkspaceEditStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "state"
+      ],
+      "properties": {
+        "type": {
+          "const": "workspace_edit_status"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "state": {
+          "$ref": "#/$defs/WorkspaceEditState"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 262144
+        },
+        "result": {
+          "$ref": "#/$defs/WorkspaceEditSaved"
+        }
+      }
+    },
+    "CancelWorkspaceEditRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id",
+        "edit_token"
+      ],
+      "properties": {
+        "type": {
+          "const": "cancel_workspace_edit"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "edit_token": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36
+        }
+      }
+    },
+    "WorkspaceEditCanceled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "protocol_version",
+        "request_id"
+      ],
+      "properties": {
+        "type": {
+          "const": "workspace_edit_canceled"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 8
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
     "WorkspaceShortlistEntry": {
       "type": "object",
       "additionalProperties": false,
       "description": "Only a ready entry discloses title and source kind.",
-      "required": ["id","state"],
+      "required": [
+        "id",
+        "state"
+      ],
       "properties": {
-        "id": {"type":"string","minLength":36,"maxLength":36,"pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-        "state": {"$ref":"#/$defs/WorkspaceShortlistState"},
-        "title": {"type":"string","minLength":1,"maxLength":240},
-        "kind": {"$ref":"#/$defs/DocumentWorkspaceKind"}
+        "id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "state": {
+          "$ref": "#/$defs/WorkspaceShortlistState"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "kind": {
+          "$ref": "#/$defs/DocumentWorkspaceKind"
+        },
+        "document_key": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
       }
     },
     "WorkspaceShortlistState": {"type":"string","enum":["ready","changed","unavailable"]},

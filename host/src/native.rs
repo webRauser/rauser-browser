@@ -392,6 +392,11 @@ pub fn request_kind(request: &Request) -> &'static str {
         Request::ListWorkspaceShortlist(_) => "list_workspace_shortlist",
         Request::OpenWorkspaceShortlistItem(_) => "open_workspace_shortlist_item",
         Request::RemoveWorkspaceShortlistItem(_) => "remove_workspace_shortlist_item",
+        Request::ClearWorkspaceViewPins(_) => "clear_workspace_view_pins",
+        Request::BeginWorkspaceEdit(_) => "begin_workspace_edit",
+        Request::SaveWorkspaceEdit(_) => "save_workspace_edit",
+        Request::CheckWorkspaceEdit(_) => "check_workspace_edit",
+        Request::CancelWorkspaceEdit(_) => "cancel_workspace_edit",
         Request::GetKnowledgeSearch(_) => "get_knowledge_search",
         Request::SetKnowledgeSearch(_) => "set_knowledge_search",
         Request::SearchKnowledgeBase(_) => "search_knowledge_base",
@@ -1153,6 +1158,15 @@ fn dispatch(
         Request::RemoveWorkspaceShortlistItem(value) => {
             document_workspace::Workspace::remove(config, value)
         }
+        request @ (Request::ClearWorkspaceViewPins(_)
+        | Request::BeginWorkspaceEdit(_)
+        | Request::SaveWorkspaceEdit(_)
+        | Request::CheckWorkspaceEdit(_)
+        | Request::CancelWorkspaceEdit(_)) => error(
+            request.request_id(),
+            ErrorCode::InvalidRequest,
+            "invalid or unsupported request JSON",
+        ),
         Request::GetKnowledgeSearch(value) => knowledge_search::get(config, value),
         Request::SetKnowledgeSearch(value) => knowledge_search::set(config, value),
         Request::SearchKnowledgeBase(value) => workspace.search_provider(config, value),

@@ -180,6 +180,8 @@ impl Workspace {
             source_url: document.source_url,
             truncated,
             keep_token: self.proof.as_ref().map(shortlist::Proof::token),
+            pin_token: None,
+            editable: None,
         })
     }
 }
@@ -541,6 +543,7 @@ impl Scan {
                 path: plain_line(&path.to_string_lossy(), 1024),
                 title: doc.title,
                 snippet,
+                document_key: None,
             });
             self.locations.push(Location {
                 kind,

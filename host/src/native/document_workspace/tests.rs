@@ -61,6 +61,7 @@ fn batch(
             query: query.into(),
             scan_id,
             summaries_only: None,
+            browse: None,
         },
     );
     let Response::DocumentWorkspaceBatch(batch) = response else {
@@ -78,6 +79,7 @@ fn read(workspace: &mut Workspace, config: &mut ConfigStore, scan_id: &str, id: 
             scan_id: scan_id.into(),
             id,
             shortlist_profile_key: None,
+            view_id: None,
         },
     )
 }
@@ -187,6 +189,7 @@ fn external_search_scope_scans_only_owned_summaries() {
         query: "Aurora".into(),
         scan_id: None,
         summaries_only: Some(true),
+        browse: None,
     };
     let Response::DocumentWorkspaceBatch(batch) = workspace.search(&mut config, request.clone())
     else {
@@ -793,6 +796,7 @@ fn shortlist_read_fence_withholds_edits_and_replacements_but_keeps_other_rows_re
             protocol_version: PROTOCOL_VERSION,
             request_id: "read-fence-fixture".into(),
             profile_key: PROFILE_A.into(),
+            view_id: None,
         },
         || fs::write(&file, "# Updated fixture decision").unwrap(),
     );
@@ -821,6 +825,7 @@ fn shortlist_read_fence_withholds_edits_and_replacements_but_keeps_other_rows_re
             protocol_version: PROTOCOL_VERSION,
             request_id: "read-fence-fixture".into(),
             profile_key: PROFILE_A.into(),
+            view_id: None,
             id: note_id,
         },
         || {

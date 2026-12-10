@@ -591,6 +591,8 @@ impl Row {
                 state: State::Ready,
                 title: Some(title),
                 kind: Some(self.reference.kind),
+                document_key: None,
+                location: None,
             },
             Err(state) => redacted(self.id.clone(), state),
         }
@@ -603,6 +605,8 @@ fn redacted(id: String, state: State) -> WorkspaceShortlistEntry {
         state,
         title: None,
         kind: None,
+        document_key: None,
+        location: None,
     }
 }
 
@@ -1114,6 +1118,7 @@ mod tests {
                 request_id: "fixture".into(),
                 profile_key: key.clone(),
                 keep_token: proof.token(),
+                view_id: None,
             };
             (
                 Workspace {
