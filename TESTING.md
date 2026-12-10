@@ -66,6 +66,15 @@ Check changed and unavailable entries for visible or hidden identifying details 
 Exercise a replaced folder and a delayed or failing configured API while an independently authorized summary remains readable.
 Count View searches and provider requests from the cold Shortlist route and its reader.
 
+For Markdown Workspace, use the built page to exercise Browse, one-off search, saving and managing a View, and filtering and sorting as batches arrive.
+Verify an active API receives zero Browse requests and still receives the submitted search phrase. Exercise a legacy v8 host with ordinary previews.
+Keep a pin in each of two Views and open a pin outside the loaded results. Check deduplication, separate Shortlist revisions, and focus through refresh and narrow-screen return.
+Open the editor with a scripted native file picker and verify full-source Save and Preview, dirty navigation, conflicted drafts, and a checked save receipt after a lost acknowledgement.
+
+For native APFS tests, exercise late writes at the exchange boundary and verify the retained version and installed bytes.
+Check a same-byte replacement, folder revocation, inherited ACLs, and reading an eligible file larger than the preview limit.
+Compare bytes, BOM, line endings, final newline and mode after a verified save. Restart Chrome and the native host in a disposable profile, open the advanced View pin, and check the original Shortlist revision.
+
 ## Brauser Stash
 
 Use a temporary selected home and synthetic pages for Stash checks.

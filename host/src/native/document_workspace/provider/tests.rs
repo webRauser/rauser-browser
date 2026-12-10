@@ -72,6 +72,7 @@ fn read(workspace: &mut Workspace, config: &mut ConfigStore, scan_id: &str, id: 
             scan_id: scan_id.into(),
             id,
             shortlist_profile_key: Some("a".repeat(64)),
+            view_id: None,
         },
     )
 }
