@@ -6,6 +6,7 @@
     <title>{{APP_NAME}} · Document Workspace</title>
     <script src="theme.js"></script>
     <link rel="stylesheet" href="document-workspace.css" />
+    <link rel="stylesheet" href="document-workspace-editor.css" />
   </head>
   <body>
     <main>
@@ -97,13 +98,14 @@
               <button id="back-to-shortlist" type="button" hidden>Back to Shortlist</button>
             </div>
             <p id="keep-status" role="status"></p>
+            <p id="workspace-edit-status" class="workspace-status" role="status"></p>
           </header>
           <div class="reader-scroll" tabindex="0" role="region" aria-label="Document text">
             <p id="preview-status" role="status">Select a match to read it.</p>
             <article id="preview-document" hidden></article>
           </div>
-          <div id="workspace-editor-mount" hidden></div>
         </section>
+        <div id="workspace-editor-mount" hidden></div>
       </div>
       <dialog id="workspace-view-dialog" aria-labelledby="workspace-view-dialog-heading">
         <h2 id="workspace-view-dialog-heading">Manage View</h2>
