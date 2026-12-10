@@ -1263,14 +1263,14 @@ fn browse_lists_checked_documents_without_a_phrase_or_provider_request() {
     ));
 }
 
-fn write_captured_page(home: &Path, id: &str, title: &str, opened: u32) -> PathBuf {
+fn write_captured_page(home: &Path, id: &str, title: &str, opened: u32, timeline: &str) -> PathBuf {
     let artifact_type = "fixture.page";
     let name =
         crate::index::artifact_file(ARTIFACTS_DIR, id, artifact_type, "library.example.test");
     let path = home.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, format!(
-        "---\ntitle: {}\nurl: {}\nbrauser:\n  kind: artifact\n  artifact_id: {}\n  type: {}\n  opens: {opened}\n---\n\n## Captured timeline\n",
+        "---\ntitle: {}\nurl: {}\nbrauser:\n  kind: artifact\n  artifact_id: {}\n  type: {}\n  opens: {opened}\n---\n\n## Timeline\n\n{timeline}\n",
         yaml_string(title), yaml_string(URL), yaml_string(id), yaml_string(artifact_type),
     )).unwrap();
     path
@@ -1318,12 +1318,19 @@ fn workspace_browses_captured_pages_and_kb_site_summaries_with_api_connected() {
     fs::create_dir(&home).unwrap();
     fs::create_dir(&kb).unwrap();
     let mut config = selected_at(fixture.path().join("config.toml"), &home, Some(&kb));
-    let captured = write_captured_page(&home, "fixture/captured", "Workspace capture fixture", 1);
+    let captured = write_captured_page(
+        &home,
+        "fixture/captured",
+        "Workspace capture fixture",
+        1,
+        "",
+    );
     write_captured_page(
         &home,
         "fixture/summary-only",
         "Summary-only artifact fixture",
         0,
+        "",
     );
     fs::copy(&captured, captured.with_file_name("copied-artifact.md")).unwrap();
     let other_site = captured
@@ -1332,13 +1339,13 @@ fn workspace_browses_captured_pages_and_kb_site_summaries_with_api_connected() {
         .with_file_name("misplaced-example-test");
     fs::create_dir(&other_site).unwrap();
     fs::copy(&captured, other_site.join(captured.file_name().unwrap())).unwrap();
-    let short_focus = write_captured_page(&home, "fixture/short-focus", "Short focus fixture", 0);
-    let mut file = fs::OpenOptions::new()
-        .append(true)
-        .open(short_focus)
-        .unwrap();
-    use std::io::Write as _;
-    writeln!(file, "\n## Timeline\n\n- 2026-12-10 · focused <1 min").unwrap();
+    write_captured_page(
+        &home,
+        "fixture/short-focus",
+        "Short focus fixture",
+        0,
+        "- 2026-12-10 · focused <1 min",
+    );
     fs::write(
         captured.with_file_name("foreign-artifact.md"),
         "# Foreign artifact fixture",
@@ -1373,7 +1380,7 @@ fn workspace_browses_captured_pages_and_kb_site_summaries_with_api_connected() {
     assert!(Path::new(&kb_summary.path).starts_with(SUMMARIES_DIR));
 
     for (id, text) in [
-        (captured.id, "Captured timeline"),
+        (captured.id, "## Timeline"),
         (kb_summary.id, "KB site summary fixture"),
     ] {
         let response = workspace.read(
@@ -1438,7 +1445,7 @@ fn workspace_rechecks_captured_and_kb_summary_children_before_disclosure() {
         fs::create_dir(&home).unwrap();
         fs::create_dir(&kb).unwrap();
         let mut config = selected_at(fixture.path().join("config.toml"), &home, Some(&kb));
-        write_captured_page(&home, "fixture/captured", "Captured fixture", 1);
+        write_captured_page(&home, "fixture/captured", "Captured fixture", 1, "");
         write_summary(&kb, "# KB site summary fixture");
         publish_provider(&config, Some("http://127.0.0.1:1/search"));
         let mut workspace = Workspace::default();
@@ -1463,6 +1470,36 @@ fn workspace_rechecks_captured_and_kb_summary_children_before_disclosure() {
             },
         );
         assert!(matches!(response, Response::Error(error) if error.code == ErrorCode::Conflict));
+    }
+}
+
+#[test]
+fn workspace_batch_spends_its_step_budget_on_active_sources() {
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path().join("home");
+    let kb = fixture.path().join("kb");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&kb).unwrap();
+    let config = selected_at(fixture.path().join("config.toml"), &home, Some(&kb));
+    for index in 0..=BATCH_STEPS {
+        fs::write(kb.join(format!("note-{index}.md")), "# Fixture note").unwrap();
+    }
+
+    for include_captures in [false, true] {
+        let knowledge = KnowledgeScan::Local(None);
+        let roots = Roots::open(&config, &knowledge, include_captures);
+        let mut scan = Scan::new(
+            &config,
+            &roots,
+            Some("unmatched".into()),
+            knowledge,
+            include_captures,
+            include_captures,
+        );
+        let batch = scan.page_until("active-walk-budget", &roots, || false);
+        assert_eq!(batch.checked, BATCH_STEPS as u32);
+        assert!(batch.items.is_empty());
+        assert!(!batch.complete);
     }
 }
 

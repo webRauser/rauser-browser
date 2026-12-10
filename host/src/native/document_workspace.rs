@@ -868,19 +868,33 @@ impl Scan {
 
     fn page(&mut self, id: &str, roots: &Roots) -> DocumentWorkspaceBatch {
         let started = Instant::now();
+        self.page_until(id, roots, || started.elapsed() >= BATCH_TIME)
+    }
+
+    fn page_until(
+        &mut self,
+        id: &str,
+        roots: &Roots,
+        deadline_reached: impl Fn() -> bool,
+    ) -> DocumentWorkspaceBatch {
         let mut bytes = 0;
         let mut items = Vec::new();
         for _ in 0..BATCH_STEPS {
             if self.limited
-                || self.walks.iter().all(|walk| walk.dirs.is_empty())
                 || items.len() == BATCH_RESULTS
                 || bytes + FILE_BYTES > BATCH_BYTES
-                || started.elapsed() >= BATCH_TIME
+                || deadline_reached()
             {
                 break;
             }
-            let walk = &mut self.walks[self.next_walk];
-            self.next_walk = (self.next_walk + 1) % SOURCES.len();
+            let Some(index) = (0..SOURCES.len())
+                .map(|offset| (self.next_walk + offset) % SOURCES.len())
+                .find(|&index| !self.walks[index].dirs.is_empty())
+            else {
+                break;
+            };
+            self.next_walk = (index + 1) % SOURCES.len();
+            let walk = &mut self.walks[index];
             let kind = walk.kind;
             let Some(root) = roots.root(kind) else {
                 continue;
