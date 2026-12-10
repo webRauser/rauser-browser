@@ -906,7 +906,7 @@ test("Workspace saves a one-off search and maintains the View and its checked pi
   const revisedPhrase = "assembly follow-up";
   const firstLabel = "Assembly evidence";
   const revisedLabel = "Assembly decisions";
-  const host = shortlistHost({
+  const readHost = shortlistHost({
     seed: [SUMMARY],
     intercept(request) {
       if (request.type !== "search_document_workspace") return;
@@ -916,6 +916,13 @@ test("Workspace saves a one-off search and maintains the View and its checked pi
       if (request.query === revisedPhrase) return viewBatch(WITNESS_VIEW, [hit(0, "summary", SUMMARY.title)]);
     },
   });
+  const host = {
+    async request(request, port, proofs) {
+      const reply = await readHost.request(request, port, proofs);
+      return request.type === "read_workspace_document" && request.scan_id === FIRST && reply.type === "workspace_document"
+        ? { ...reply, editable: true } : reply;
+    },
+  };
   const { page, calls } = await shortlistPage(t, context, host, "", { seed: true });
   const query = page.getByRole("searchbox", { name: "Search phrase" });
   const chooser = page.getByLabel("Saved View");
@@ -958,8 +965,6 @@ test("Workspace saves a one-off search and maintains the View and its checked pi
   assert.deepEqual(await viewKeys(), [...previousViews, "document-view:" + viewId].sort());
 
   await sort.selectOption("title-desc");
-  await page.waitForFunction(async (key) =>
-    (await chrome.storage.local.get(key))[key]?.sort === "title-desc", "document-view:" + viewId);
   await ordinaryNote.click();
   await readFact(page, NOTE);
   await pin.click();
@@ -972,6 +977,14 @@ test("Workspace saves a one-off search and maintains the View and its checked pi
   assert.equal(kept.request.view_id, viewId);
   assert.equal(kept.request.keep_token, preview.response.pin_token);
   assert.equal(kept.port, preview.port);
+  const beforePinOpen = calls.length;
+  await pinnedNote.click();
+  await readFact(page, NOTE);
+  await editButton(page).waitFor();
+  const opening = calls.slice(beforePinOpen);
+  const checked = opening.find(({ request }) => request.type === "read_workspace_document");
+  assert.ok(opening.some(({ request }) => request.type === "open_workspace_shortlist_item"));
+  assert.deepEqual([checked.request.scan_id, checked.request.id, checked.port], [FIRST, 0, preview.port]);
 
   const beforeRename = searches();
   await manage.click();
@@ -1000,6 +1013,7 @@ test("Workspace saves a one-off search and maintains the View and its checked pi
   await chooser.selectOption(SECOND);
   await page.getByRole("heading", { name: WITNESS_VIEW, exact: true }).waitFor();
   await page.getByText("Pin a document from its preview to find it here.").waitFor();
+  assert.equal(await sort.inputValue(), "source");
   assert.equal(await pinnedNote.count(), 0, "pins belong to one View");
   await chooser.selectOption(viewId);
   await pinnedNote.click();
@@ -1123,20 +1137,79 @@ for (const [width, theme] of [[1120, "dark"], [320, "light"]]) {
     const row = viewRow(page, SUMMARY);
     const back = page.getByRole("button", { name: "Back to results", exact: true });
     const filter = page.getByRole("searchbox", { name: "Filter loaded results" });
+    const reader = page.locator("#workspace-reader");
     await row.waitFor();
+    if (width === 320) assert.equal(await reader.isVisible(), false);
     await activate(page, row);
     await readFact(page, SUMMARY);
     await focusOn(page.locator("#preview-heading"));
+    if (width === 320) assert.equal(await filter.isVisible(), false);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await audit(t, page, `document-workspace/${width}px/${theme}/reader`);
     await activate(page, back);
     await focusOn(row);
+    if (width === 320) {
+      assert.equal(await reader.isVisible(), false);
+      return;
+    }
     await activate(page, row);
     await readFact(page, SUMMARY);
     await filter.fill("no matching result");
     await row.waitFor({ state: "hidden" });
     await activate(page, back);
     await focusOn(filter);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    await audit(t, page, `document-workspace/${width}px/${theme}/reader`);
+  });
+}
+
+for (const code of ["conflict", "invalid_config"]) {
+  test(`Workspace invalidates a held pin reader when a continuation returns ${code}`, { timeout: 35_000 }, async (t) => {
+    const browser = await a11yBrowser(t);
+    if (!browser) return;
+    const continuation = holdReply();
+    const pinRead = holdReply();
+    t.after(() => {
+      continuation.release();
+      pinRead.release();
+      return browser.close();
+    });
+    const context = await shortlistContext(t, browser);
+    let rescan = false;
+    const checkedHost = shortlistHost({
+      intercept(request) {
+        if (request.type !== "search_document_workspace") return;
+        if (request.scan_id !== null) {
+          assert.equal(request.scan_id, FIRST);
+          return continuation.hold(request, { type: "error", code, message: "Fixture source no longer checked." });
+        }
+        const item = { ...hit(0, "knowledge", NOTE.title), document_key: NOTE_KEY };
+        return viewBatch(GATE_VIEW, [item], !rescan);
+      },
+    });
+    const host = {
+      async request(request, port, proofs) {
+        const reply = await checkedHost.request(request, port, proofs);
+        if (request.type !== "open_workspace_shortlist_item") return reply;
+        assert.equal(request.view_id, FIRST);
+        return pinRead.hold(request, reply);
+      },
+    };
+    const { page } = await shortlistPage(t, context, host, FIRST, { seed: true });
+    const pin = page.locator("#workspace-pin-list").getByRole("button", { name: "Open " + NOTE.title, exact: true });
+    await viewRow(page, NOTE).click();
+    await page.getByRole("button", { name: "Pin to View", exact: true }).click();
+    await pin.waitFor();
+    rescan = true;
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await continuation.observed;
+    await pin.click();
+    await pinRead.observed;
+    continuation.release();
+    await page.getByText(/Search stopped.*Fixture source no longer checked/).waitFor();
+    pinRead.release();
+    await waitForReply(page, "open_workspace_shortlist_item");
+    assert.equal(await page.locator("#preview-document").isVisible(), false);
+    assert.equal(await page.locator("#preview-document").textContent(), "");
+    assert.equal(await editButton(page).isVisible(), false);
   });
 }
 
@@ -1238,10 +1311,11 @@ test("Workspace edits complete Markdown with safe Preview and dirty Stay, Discar
   await editorButton(page, "Write").click();
   assert.equal(await source.inputValue(), draft);
 
-  await editorButton(page, "Cancel").click();
+  await shortlistOpener(page).click();
   await focusOn(prompt.getByRole("button", { name: "Stay", exact: true }));
   await prompt.getByRole("button", { name: "Stay", exact: true }).click();
   await focusOn(source);
+  assert.equal(new URL(page.url()).hash, "#" + FIRST);
   assert.equal(await source.inputValue(), draft);
   assert.deepEqual(editSaves(calls), []);
   await discardMarkdown(page);
@@ -1316,7 +1390,7 @@ test("Workspace keeps a conflicted draft and verifies a lost save receipt", { ti
   assert.equal(editSaves(calls).length, 2, "Check confirms the receipt without writing again");
 });
 
-test("Workspace keeps the reader usable when an old host refuses Browse and Edit", async (t) => {
+test("Workspace keeps the reader and View when an old host refuses Browse, Edit and pin clearing", async (t) => {
   const browser = await a11yBrowser(t);
   if (!browser) return;
   t.after(() => browser.close());
@@ -1324,8 +1398,9 @@ test("Workspace keeps the reader usable when an old host refuses Browse and Edit
   const editor = markdownHost((request) => request.type === "begin_workspace_edit" ? OLD_REQUEST : undefined);
   const host = {
     request(request, port, proofs) {
-      if (request.type === "search_document_workspace" && request.browse) return OLD_REQUEST;
+      if (request.type === "search_document_workspace" && "browse" in request) return OLD_REQUEST;
       if (request.type === "list_workspace_shortlist" && request.view_id) return OLD_REQUEST;
+      if (request.type === "clear_workspace_view_pins") return OLD_REQUEST;
       return editor.request(request, port, proofs);
     },
   };
@@ -1336,6 +1411,8 @@ test("Workspace keeps the reader usable when an old host refuses Browse and Edit
   await page.getByText(/Update the Brauser native host to use View pins/).waitFor();
   await viewRow(page, NOTE).click();
   await readFact(page, NOTE);
+  assert.deepEqual(calls.filter(({ request }) => request.type === "search_document_workspace")
+    .map(({ request }) => [request.query, request.browse]), [["", true], [GATE_VIEW, false], [GATE_VIEW, undefined]]);
   await editButton(page).click();
   await page.getByText(/Update the Brauser native host to edit Markdown/).waitFor();
   assert.equal(await markdownSource(page).isVisible(), false);
@@ -1344,6 +1421,17 @@ test("Workspace keeps the reader usable when an old host refuses Browse and Edit
   await readFact(page, NOTE);
   assert.equal(calls.filter(({ request }) => request.type === "begin_workspace_edit").length, 1);
   assert.deepEqual(editSaves(calls), []);
+
+  await page.getByRole("button", { name: "Manage View", exact: true }).click();
+  const dialog = page.locator("#workspace-view-dialog");
+  await dialog.getByRole("button", { name: "Delete View…" }).click();
+  await dialog.getByRole("button", { name: "Delete View", exact: true }).click();
+  await dialog.getByText(/Update the Brauser native host to use View pins/).waitFor();
+  assert.equal(new URL(page.url()).hash, "#" + FIRST);
+  assert.equal(await page.evaluate(async (key) => (await chrome.storage.local.get(key))[key], "document-view:" + FIRST), GATE_VIEW);
+  assert.ok(calls.some(({ request }) => request.type === "clear_workspace_view_pins" && request.view_id === FIRST));
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await readFact(page, NOTE);
 });
 
 test("Workspace hides a dirty editor and denies copy after native authorization ends", async (t) => {
