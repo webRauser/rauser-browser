@@ -1130,11 +1130,14 @@ The first changed pin creates a home-bound `stash-pins.owner` marker and a host-
 
 ### 5.4a Document Workspace
 
-A View is a saved search phrase.
+A View is a saved search phrase with an optional display name.
 The sidebar's **Workspace** button beside the view tabs opens a popover with **Create View** and **Open Workspace**.
 **Create View** saves the phrase in local extension storage and opens the workspace with that View selected.
 Submitting the same trimmed phrase again reuses the saved View, including simple letter-case differences.
-**Open Workspace** opens the workspace and its **Saved View** chooser.
+**Open Workspace** opens Browse and its **Saved View** chooser.
+Run a one-off search from the Workspace and use **Save as View** to keep it.
+**Manage View** changes the name or phrase and keeps the View's ID, sort and pins.
+Deleting a View removes its saved search and pins. A retired View link opens Browse with an explanation.
 The tab URL stores a random View ID and does not carry the phrase.
 
 By default, the native host searches UTF-8 Markdown in the picker-approved knowledge base and owned summaries under the picker-approved Brauser home.
@@ -1144,10 +1147,15 @@ The search matches title, local path, metadata and content.
 It skips dot entries, symlinks, and Brauser's generated summary, artifact, log and queue locations, including legacy paths awaiting migration.
 The host rechecks folder identity and the config revision on each batch and preview request.
 Both sources return results incrementally, including source-availability and skip counts.
+Browse enumerates a bounded library without a phrase. With an active search API, it shows independently authorized summaries and sends no provider request.
+**Filter loaded results** matches displayed titles and locations. **Sort** orders the loaded rows within each source group in source order or by title in either direction.
+Both controls act on batches as they arrive and make no source requests. Saved Views retain their sort per Chrome profile.
 The workspace reports the 1,000-result limit and previews up to 128 KiB of a Markdown file of up to 1 MiB.
 Each preview uses a result ID scoped to the active native connection and refuses a document that changed since search.
 The reader shares the safe Markdown renderer used for summaries and offers the saved page's validated source URL.
 Local search and previews need no AI harness or network access.
+On narrow screens, opening a document switches to the reader and **Back to results** returns focus to its row or the list heading.
+Refresh and return from Shortlist preserve the filter, sort and reading position where fresh checked results still authorize the selection.
 
 **Optional search API.** In **Settings → Knowledge base search**, enter a search API URL and choose **Test and connect**.
 The host reads the same-origin `/openapi.json`, binds the exact search operation, and validates one representative result before saving the connection.
@@ -1184,6 +1192,22 @@ Unavailable entries retain a Remove action and show a generic label.
 Shortlist uses the existing safe reader and sends no provider requests.
 An active or unreadable search API setting makes local knowledge-base references unavailable while individually authorized saved summaries remain usable.
 Ordinary previews remain available when a filesystem cannot supply a checked file instance.
+
+**View pins.** Select **Pin to View** from a checked local Markdown or owned-summary preview.
+Each saved View shows its own pinned references, including documents outside the current phrase or loaded results.
+A ready pin and its checked match share one row. Pins resolve against the current source, file instance and revision on List and again on Open.
+Unpin removes the reference, including a changed or unavailable one. View pins and Shortlist use independent stores.
+
+**Markdown editing.** An eligible local result can open the full source in **Edit** after the user confirms that checked file in the native picker.
+The host verifies the picker grant and file on the same native connection and returns at most 256 KiB of UTF-8 Markdown within the native frame limit.
+The editor keeps the draft in the tab, supports Write and safe Preview, and saves only on explicit action.
+The host preserves the UTF-8 BOM and uniform LF or CRLF line endings. The edited text sets the final newline.
+Dirty navigation offers Save, Discard and Stay. A conflict keeps the draft available while the checked source remains authorized. Losing source authority suspends the draft.
+
+The initial Save path uses an atomic file exchange on supported local macOS APFS volumes.
+The host stages a private replacement, rechecks configured authority, file identity and the full base revision, then verifies the committed version and the displaced file.
+An observed late conflict keeps both versions and returns a recovery outcome. A verified Save refreshes the reader and advances exact matching View pins under the active profile. Shortlist retains its checked revisions.
+The editor can check an in-session receipt after a lost acknowledgement. Managed files, provider results and unsupported files or volumes keep their reader behavior.
 
 ### 5.5 Related pages
 
