@@ -15,3 +15,5 @@ Use representative Workspace queries with judged results to compare the number
 of useful documents in the first five, the number of essential documents hidden
 by the filter, and the time the second pass adds. Include broad phrases and
 short provider excerpts. [Workspace search contract](../../DESIGN.md#54a-document-workspace)
+
+- +1 2026-12-11: Two isolated runs found nine more useful top-five matches for local Markdown and five fewer for provider excerpts. The calibrated local filter hid twelve of 105 incidental hits. Try local sorting first and test quality on more representative Views before choosing a hiding rule. [Trial results](../testing-log/2026-12-11-document-workspace-relevance-trial.md)
